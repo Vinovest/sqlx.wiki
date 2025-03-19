@@ -1,0 +1,3595 @@
+
+<!DOCTYPE html>
+<html>
+	<head>
+		<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+		<title>sqlx: Go Coverage Report</title>
+		<style>
+			body {
+				background: black;
+				color: rgb(80, 80, 80);
+			}
+			body, pre, #legend span {
+				font-family: Menlo, monospace;
+				font-weight: bold;
+			}
+			#topbar {
+				background: black;
+				position: fixed;
+				top: 0; left: 0; right: 0;
+				height: 42px;
+				border-bottom: 1px solid rgb(80, 80, 80);
+			}
+			#content {
+				margin-top: 50px;
+			}
+			#nav, #legend {
+				float: left;
+				margin-left: 10px;
+			}
+			#legend {
+				margin-top: 12px;
+			}
+			#nav {
+				margin-top: 10px;
+			}
+			#legend span {
+				margin: 0 5px;
+			}
+			.cov0 { color: rgb(192, 0, 0) }
+.cov1 { color: rgb(128, 128, 128) }
+.cov2 { color: rgb(116, 140, 131) }
+.cov3 { color: rgb(104, 152, 134) }
+.cov4 { color: rgb(92, 164, 137) }
+.cov5 { color: rgb(80, 176, 140) }
+.cov6 { color: rgb(68, 188, 143) }
+.cov7 { color: rgb(56, 200, 146) }
+.cov8 { color: rgb(44, 212, 149) }
+.cov9 { color: rgb(32, 224, 152) }
+.cov10 { color: rgb(20, 236, 155) }
+
+		</style>
+	</head>
+	<body>
+		<div id="topbar">
+			<div id="nav">
+				<select id="files">
+				
+				<option value="file0">github.com/vinovest/sqlx/bind.go (95.9%)</option>
+				
+				<option value="file1">github.com/vinovest/sqlx/named.go (83.5%)</option>
+				
+				<option value="file2">github.com/vinovest/sqlx/named_context.go (55.4%)</option>
+				
+				<option value="file3">github.com/vinovest/sqlx/reflectx/reflect.go (96.2%)</option>
+				
+				<option value="file4">github.com/vinovest/sqlx/sqlx.go (69.1%)</option>
+				
+				<option value="file5">github.com/vinovest/sqlx/sqlx_context.go (65.5%)</option>
+				
+				<option value="file6">github.com/vinovest/sqlx/transact.go (89.2%)</option>
+				
+				<option value="file7">github.com/vinovest/sqlx/types/types.go (72.6%)</option>
+				
+				</select>
+			</div>
+			<div id="legend">
+				<span>not tracked</span>
+			
+				<span class="cov0">not covered</span>
+				<span class="cov8">covered</span>
+			
+			</div>
+		</div>
+		<div id="content">
+		
+		<pre class="file" id="file0" style="display: none">package sqlx
+
+import (
+        "database/sql/driver"
+        "errors"
+        "reflect"
+        "strconv"
+        "strings"
+        "sync"
+
+        "github.com/muir/sqltoken"
+
+        "github.com/vinovest/sqlx/reflectx"
+)
+
+// Bindvar types supported by Rebind, BindMap and BindStruct.
+const (
+        UNKNOWN = iota
+        QUESTION
+        DOLLAR
+        NAMED
+        AT
+)
+
+var defaultBinds = map[int][]string{
+        DOLLAR:   {"postgres", "pgx", "pq-timeouts", "cloudsqlpostgres", "ql", "nrpostgres", "cockroach"},
+        QUESTION: {"mysql", "sqlite3", "nrmysql", "nrsqlite3"},
+        NAMED:    {"oci8", "ora", "goracle", "godror"},
+        AT:       {"sqlserver", "azuresql"},
+}
+
+var binds sync.Map
+
+var rebindConfigs = func() []sqltoken.Config <span class="cov8" title="1">{
+        configs := make([]sqltoken.Config, AT+1)
+        pg := sqltoken.PostgreSQLConfig()
+        pg.NoticeQuestionMark = true
+        pg.NoticeDollarNumber = false
+        pg.SeparatePunctuation = true
+        configs[DOLLAR] = pg
+
+        ora := sqltoken.OracleConfig()
+        ora.NoticeColonWord = false
+        ora.NoticeQuestionMark = true
+        ora.SeparatePunctuation = true
+        configs[NAMED] = ora
+
+        ssvr := sqltoken.SQLServerConfig()
+        ssvr.NoticeAtWord = false
+        ssvr.NoticeQuestionMark = true
+        ssvr.SeparatePunctuation = true
+        configs[AT] = ssvr
+        return configs
+}</span>()
+
+func init() <span class="cov8" title="1">{
+        for bind, drivers := range defaultBinds </span><span class="cov8" title="1">{
+                for _, driver := range drivers </span><span class="cov8" title="1">{
+                        BindDriver(driver, bind)
+                }</span>
+        }
+}
+
+// BindType returns the bindtype for a given database given a drivername.
+func BindType(driverName string) int <span class="cov8" title="1">{
+        itype, ok := binds.Load(driverName)
+        if !ok </span><span class="cov0" title="0">{
+                return UNKNOWN
+        }</span>
+        <span class="cov8" title="1">return itype.(int)</span>
+}
+
+// BindDriver sets the BindType for driverName to bindType.
+func BindDriver(driverName string, bindType int) <span class="cov8" title="1">{
+        binds.Store(driverName, bindType)
+}</span>
+
+// Rebind a query from the default bindtype (QUESTION) to the target bindtype.
+func Rebind(bindType int, query string) string <span class="cov8" title="1">{
+        switch bindType </span>{
+        case QUESTION, UNKNOWN:<span class="cov8" title="1">
+                return query</span>
+        }
+        <span class="cov8" title="1">config := rebindConfigs[bindType]
+        tokens := sqltoken.Tokenize(query, config)
+        rqb := make([]byte, 0, len(query)+10)
+
+        var j int
+        for _, token := range tokens </span><span class="cov8" title="1">{
+                if token.Type != sqltoken.QuestionMark </span><span class="cov8" title="1">{
+                        rqb = append(rqb, ([]byte)(token.Text)...)
+                        continue</span>
+                }
+                <span class="cov8" title="1">switch bindType </span>{
+                case DOLLAR:<span class="cov8" title="1">
+                        rqb = append(rqb, '$')</span>
+                case NAMED:<span class="cov8" title="1">
+                        rqb = append(rqb, ':', 'a', 'r', 'g')</span>
+                case AT:<span class="cov8" title="1">
+                        rqb = append(rqb, '@', 'p')</span>
+                }
+                <span class="cov8" title="1">j++
+                rqb = strconv.AppendInt(rqb, int64(j), 10)</span>
+        }
+        <span class="cov8" title="1">return string(rqb)</span>
+}
+
+func asSliceForIn(i any) (v reflect.Value, ok bool) <span class="cov8" title="1">{
+        if i == nil </span><span class="cov8" title="1">{
+                return reflect.Value{}, false
+        }</span>
+
+        <span class="cov8" title="1">v = reflect.ValueOf(i)
+        t := reflectx.Deref(v.Type())
+
+        // Only expand slices
+        if t.Kind() != reflect.Slice </span><span class="cov8" title="1">{
+                return reflect.Value{}, false
+        }</span>
+
+        // []byte is a driver.Value type so it should not be expanded
+        <span class="cov8" title="1">if t == reflect.TypeFor[[]byte]() </span><span class="cov8" title="1">{
+                return reflect.Value{}, false
+        }</span>
+
+        <span class="cov8" title="1">return v, true</span>
+}
+
+// In expands slice values in args, returning the modified query string
+// and a new arg list that can be executed by a database. The `query` should
+// use the `?` bindVar.  The return value uses the `?` bindVar.
+func In(query string, args ...any) (string, []any, error) <span class="cov8" title="1">{
+        // argMeta stores reflect.Value and length for slices and
+        // the value itself for non-slice arguments
+        type argMeta struct {
+                v      reflect.Value
+                i      any
+                length int
+        }
+
+        var flatArgsCount int
+        var anySlices bool
+
+        var stackMeta [32]argMeta
+
+        var meta []argMeta
+        if len(args) &lt;= len(stackMeta) </span><span class="cov8" title="1">{
+                meta = stackMeta[:len(args)]
+        }</span> else<span class="cov0" title="0"> {
+                meta = make([]argMeta, len(args))
+        }</span>
+
+        <span class="cov8" title="1">for i, arg := range args </span><span class="cov8" title="1">{
+                if a, ok := arg.(driver.Valuer); ok </span><span class="cov8" title="1">{
+                        var err error
+                        arg, err = callValuerValue(a)
+                        if err != nil </span><span class="cov0" title="0">{
+                                return "", nil, err
+                        }</span>
+                }
+
+                <span class="cov8" title="1">if v, ok := asSliceForIn(arg); ok </span><span class="cov8" title="1">{
+                        meta[i].length = v.Len()
+                        meta[i].v = v
+
+                        anySlices = true
+                        flatArgsCount += meta[i].length
+
+                        if meta[i].length == 0 </span><span class="cov8" title="1">{
+                                return "", nil, errors.New("empty slice passed to 'in' query")
+                        }</span>
+                } else<span class="cov8" title="1"> {
+                        meta[i].i = arg
+                        flatArgsCount++
+                }</span>
+        }
+
+        // don't do any parsing if there aren't any slices;  note that this means
+        // some errors that we might have caught below will not be returned.
+        <span class="cov8" title="1">if !anySlices </span><span class="cov8" title="1">{
+                return query, args, nil
+        }</span>
+
+        <span class="cov8" title="1">newArgs := make([]any, 0, flatArgsCount)
+
+        var buf strings.Builder
+        buf.Grow(len(query) + len(", ?")*flatArgsCount)
+
+        var arg int
+        config := rebindConfigs[DOLLAR] // specific config doesn't matter, we just need the tokenizer to return QuestionMarks
+        tokens := sqltoken.Tokenize(query, config)
+        inIn := false // found `in (`
+        for pos, token := range tokens </span><span class="cov8" title="1">{
+                if !inIn &amp;&amp; token.Type == sqltoken.Punctuation &amp;&amp; token.Text == "(" </span><span class="cov8" title="1">{
+                        // look backwards to see if the previous word is "in"
+                        for i := pos - 1; i &gt;= 0; i-- </span><span class="cov8" title="1">{
+                                if tokens[i].Type == sqltoken.Word </span><span class="cov8" title="1">{
+                                        inIn = strings.ToLower(tokens[i].Text) == "in"
+                                        break</span>
+                                }
+                        }
+                }
+                <span class="cov8" title="1">if token.Type == sqltoken.QuestionMark </span><span class="cov8" title="1">{
+                        if arg &gt;= len(meta) </span><span class="cov8" title="1">{
+                                // if an argument wasn't passed, lets return an error;  this is
+                                // not actually how database/sql Exec/Query works, but since we are
+                                // creating an argument list programmatically, we want to be able
+                                // to catch these programmer errors earlier.
+                                return "", nil, errors.New("number of bindVars exceeds arguments")
+                        }</span>
+
+                        <span class="cov8" title="1">argMeta := meta[arg]
+                        arg++
+
+                        // not an in-list
+                        if !inIn </span><span class="cov8" title="1">{
+                                newArgs = append(newArgs, argMeta.i)
+                                buf.WriteString(token.Text)
+                                continue</span>
+                        }
+
+                        <span class="cov8" title="1">buf.WriteString("?")
+                        for si := 1; si &lt; argMeta.length; si++ </span><span class="cov8" title="1">{
+                                buf.WriteString(", ?")
+                        }</span>
+
+                        <span class="cov8" title="1">newArgs = appendReflectSlice(newArgs, argMeta.v, argMeta.length)</span>
+                } else<span class="cov8" title="1"> if inIn &amp;&amp; token.Type == sqltoken.Punctuation &amp;&amp; token.Text == ")" </span><span class="cov8" title="1">{
+                        inIn = false
+                        buf.WriteString(token.Text)
+                }</span> else<span class="cov8" title="1"> {
+                        buf.WriteString(token.Text)
+                }</span>
+        }
+
+        <span class="cov8" title="1">if arg &lt; len(meta) </span><span class="cov8" title="1">{
+                return "", nil, errors.New("number of bindVars less than number arguments")
+        }</span>
+
+        <span class="cov8" title="1">return buf.String(), newArgs, nil</span>
+}
+
+func appendReflectSlice(args []any, v reflect.Value, vlen int) []any <span class="cov8" title="1">{
+        switch val := v.Interface().(type) </span>{
+        case []any:<span class="cov8" title="1">
+                args = append(args, val...)</span>
+        case []int:<span class="cov8" title="1">
+                for i := range val </span><span class="cov8" title="1">{
+                        args = append(args, val[i])
+                }</span>
+        case []string:<span class="cov8" title="1">
+                for i := range val </span><span class="cov8" title="1">{
+                        args = append(args, val[i])
+                }</span>
+        default:<span class="cov0" title="0">
+                for si := range vlen </span><span class="cov0" title="0">{
+                        args = append(args, v.Index(si).Interface())
+                }</span>
+        }
+
+        <span class="cov8" title="1">return args</span>
+}
+
+// callValuerValue returns vr.Value(), with one exception:
+// If vr.Value is an auto-generated method on a pointer type and the
+// pointer is nil, it would panic at runtime in the panicwrap
+// method. Treat it like nil instead.
+// Issue 8415.
+//
+// This is so people can implement driver.Value on value types and
+// still use nil pointers to those types to mean nil/NULL, just like
+// string/*string.
+//
+// This function is copied from database/sql/driver package
+// and mirrored in the database/sql package.
+func callValuerValue(vr driver.Valuer) (v driver.Value, err error) <span class="cov8" title="1">{
+        if rv := reflect.ValueOf(vr); rv.Kind() == reflect.Pointer &amp;&amp;
+                rv.IsNil() &amp;&amp;
+                rv.Type().Elem().Implements(reflect.TypeFor[driver.Valuer]()) </span><span class="cov8" title="1">{
+                return nil, nil
+        }</span>
+        <span class="cov8" title="1">return vr.Value()</span>
+}
+</pre>
+		
+		<pre class="file" id="file1" style="display: none">package sqlx
+
+// Named Query Support
+//
+//  * BindMap - bind query bindvars to map/struct args
+//        * NamedExec, NamedQuery - named query w/ struct or map
+//  * NamedStmt - a pre-compiled named query which is a prepared statement
+//
+// Internal Interfaces:
+//
+//  * compileNamedQuery - rebind a named query, returning a query and list of names
+//  * bindArgs, bindMapArgs, bindAnyArgs - given a list of names, return an arglist
+//
+import (
+        "bytes"
+        "database/sql"
+        "fmt"
+        "iter"
+        "reflect"
+        "strconv"
+        "strings"
+
+        "github.com/muir/sqltoken"
+
+        "github.com/vinovest/sqlx/reflectx"
+)
+
+// GenericNamedStmt is a prepared statement that executes named queries.  Prepare it
+// how you would execute a NamedQuery, but pass in a struct or map when executing. This
+// is a generic version of NamedStmt. To preserve user code compatibility.
+type GenericNamedStmt[T any] struct {
+        Params      []string
+        QueryString string
+        Stmt        *GenericStmt[T]
+}
+
+// NamedStmt is a prepared statement that executes named queries.  Prepare it
+// how you would execute a NamedQuery, but pass in a struct or map when executing.
+type NamedStmt = GenericNamedStmt[any]
+
+// Close closes the named statement.
+func (n *GenericNamedStmt[T]) Close() error <span class="cov8" title="1">{
+        return n.Stmt.Close()
+}</span>
+
+// Exec executes a named statement using the struct passed.
+// Any named placeholder parameters are replaced with fields from arg.
+func (n *GenericNamedStmt[T]) Exec(arg any) (sql.Result, error) <span class="cov8" title="1">{
+        args, err := bindAnyArgs(n.Params, arg, n.Stmt.Mapper)
+        if err != nil </span><span class="cov0" title="0">{
+                return *new(sql.Result), err
+        }</span>
+        <span class="cov8" title="1">return n.Stmt.Exec(args...)</span>
+}
+
+// Query executes a named statement using the struct argument, returning rows.
+// Any named placeholder parameters are replaced with fields from arg.
+func (n *GenericNamedStmt[T]) Query(arg any) (*sql.Rows, error) <span class="cov8" title="1">{
+        args, err := bindAnyArgs(n.Params, arg, n.Stmt.Mapper)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, err
+        }</span>
+        <span class="cov8" title="1">return n.Stmt.Query(args...)</span>
+}
+
+// QueryRow executes a named statement against the database.  Because sqlx cannot
+// create a *sql.Row with an error condition pre-set for binding errors, sqlx
+// returns a *sqlx.Row instead.
+// Any named placeholder parameters are replaced with fields from arg.
+func (n *GenericNamedStmt[T]) QueryRow(arg any) *Row <span class="cov0" title="0">{
+        args, err := bindAnyArgs(n.Params, arg, n.Stmt.Mapper)
+        if err != nil </span><span class="cov0" title="0">{
+                return &amp;Row{err: err}
+        }</span>
+        <span class="cov0" title="0">return n.Stmt.QueryRowx(args...)</span>
+}
+
+// MustExec execs a NamedStmt, panicing on error
+// Any named placeholder parameters are replaced with fields from arg.
+func (n *GenericNamedStmt[T]) MustExec(arg any) sql.Result <span class="cov0" title="0">{
+        res, err := n.Exec(arg)
+        if err != nil </span><span class="cov0" title="0">{
+                panic(err)</span>
+        }
+        <span class="cov0" title="0">return res</span>
+}
+
+// Queryx using this NamedStmt
+// Any named placeholder parameters are replaced with fields from arg.
+func (n *GenericNamedStmt[T]) Queryx(arg any) (*Rows, error) <span class="cov8" title="1">{
+        r, err := n.Query(arg)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, err
+        }</span>
+        <span class="cov8" title="1">return &amp;Rows{Rows: r, Mapper: n.Stmt.Mapper, options: n.Stmt.options}, err</span>
+}
+
+// QueryRowx this NamedStmt.  Because of limitations with QueryRow, this is
+// an alias for QueryRow.
+// Any named placeholder parameters are replaced with fields from arg.
+func (n *GenericNamedStmt[T]) QueryRowx(arg any) *Row <span class="cov0" title="0">{
+        return n.QueryRow(arg)
+}</span>
+
+// Select using this NamedStmt
+// Any named placeholder parameters are replaced with fields from arg.
+func (n *GenericNamedStmt[T]) Select(dest any, arg any) error <span class="cov8" title="1">{
+        rows, err := n.Queryx(arg)
+        if err != nil </span><span class="cov0" title="0">{
+                return err
+        }</span>
+        // if something happens here, we want to make sure the rows are Closed
+        <span class="cov8" title="1">defer rows.Close()
+        return scanAll(rows, dest, false)</span>
+}
+
+// List performs a query using the statement and returns all rows as a slice of T.
+func (n *GenericNamedStmt[T]) List(arg any) ([]T, error) <span class="cov8" title="1">{
+        var dests []T
+        err := n.Select(&amp;dests, arg)
+        return dests, err
+}</span>
+
+// Get using this NamedStmt
+// Any named placeholder parameters are replaced with fields from arg.
+func (n *GenericNamedStmt[T]) Get(dest any, arg any) error <span class="cov0" title="0">{
+        r := n.QueryRowx(arg)
+        return r.scanAny(dest, false)
+}</span>
+
+// One get a single row using this NamedStmt
+// Any named placeholder parameters are replaced with fields from arg.
+func (n *GenericNamedStmt[T]) One(arg any) (T, error) <span class="cov0" title="0">{
+        r := n.QueryRowx(arg)
+        var dest T
+        err := r.scanAny(&amp;dest, false)
+        return dest, err
+}</span>
+
+// All performs a query using the GenericNamedStmt and returns all rows for use with range.
+func (n *GenericNamedStmt[T]) All(arg any) iter.Seq2[T, error] <span class="cov8" title="1">{
+        rows, err := n.Queryx(arg)
+        if err != nil </span><span class="cov0" title="0">{
+                panic(err)</span>
+        }
+
+        <span class="cov8" title="1">return func(yield func(T, error) bool) </span><span class="cov8" title="1">{
+                defer func(rows *Rows) </span><span class="cov8" title="1">{
+                        _ = rows.Close()
+                }</span>(rows)
+                <span class="cov8" title="1">for rows.Next() </span><span class="cov8" title="1">{
+                        var dest T
+                        err := rows.StructScan(&amp;dest)
+                        if !yield(dest, err) </span><span class="cov0" title="0">{
+                                return
+                        }</span>
+                }
+        }
+}
+
+// Prepare returns a transaction-specific prepared statement from
+// an existing statement.
+//
+// The returned statement operates within the transaction and will be closed
+// when the transaction has been committed or rolled back (you do not need to close it).
+func (n *GenericNamedStmt[T]) Prepare(ndb Queryable) *GenericNamedStmt[T] <span class="cov8" title="1">{
+        tx, ok := ndb.(*Tx)
+        if !ok </span><span class="cov0" title="0">{
+                // not needed
+                return n
+        }</span>
+        <span class="cov8" title="1">return &amp;GenericNamedStmt[T]{
+                Params:      n.Params,
+                QueryString: n.QueryString,
+                Stmt: &amp;GenericStmt[T]{
+                        Stmt:    tx.Stmt(n.Stmt.Stmt),
+                        options: n.Stmt.options,
+                        Mapper:  n.Stmt.Mapper,
+                },
+        }</span>
+}
+
+// Unsafe creates an unsafe version of the GenericNamedStmt
+func (n *GenericNamedStmt[T]) Unsafe() *GenericNamedStmt[T] <span class="cov8" title="1">{
+        stmt := n.Stmt.Unsafe()
+        r := &amp;GenericNamedStmt[T]{Params: n.Params, Stmt: stmt, QueryString: n.QueryString}
+        return r
+}</span>
+
+// getOptions work around type assertions with generics
+func (n *GenericNamedStmt[T]) getOptions() *dbOptions <span class="cov8" title="1">{
+        return n.Stmt.options
+}</span>
+
+// A union interface of preparer and binder, required to be able to prepare
+// named statements (as the bindtype must be determined).
+type namedPreparer interface {
+        Preparer
+        binder
+}
+
+func PrepareNamed[T any](p namedPreparer, query string) (*GenericNamedStmt[T], error) <span class="cov8" title="1">{
+        bindType := BindType(p.DriverName())
+        compiled, err := compileNamedQuery([]byte(query), bindType)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, err
+        }</span>
+        <span class="cov8" title="1">stmt, err := Preparex[T](p, compiled.query)
+        if err != nil </span><span class="cov8" title="1">{
+                return nil, err
+        }</span>
+        <span class="cov8" title="1">return &amp;GenericNamedStmt[T]{
+                QueryString: compiled.query,
+                Params:      compiled.names,
+                Stmt:        stmt,
+        }, nil</span>
+}
+
+// convertMapStringInterface attempts to convert v to map[string]interface{}.
+// Unlike v.(map[string]interface{}), this function works on named types that
+// are convertible to map[string]interface{} as well.
+func convertMapStringInterface(v any) (map[string]any, bool) <span class="cov8" title="1">{
+        var m map[string]any
+        mtype := reflect.TypeOf(m)
+        t := reflect.TypeOf(v)
+        if !t.ConvertibleTo(mtype) </span><span class="cov8" title="1">{
+                return nil, false
+        }</span>
+        <span class="cov8" title="1">return reflect.ValueOf(v).Convert(mtype).Interface().(map[string]any), true</span>
+}
+
+func bindAnyArgs(names []string, arg any, m *reflectx.Mapper) ([]any, error) <span class="cov8" title="1">{
+        if maparg, ok := convertMapStringInterface(arg); ok </span><span class="cov8" title="1">{
+                return bindMapArgs(names, maparg)
+        }</span>
+        <span class="cov8" title="1">return bindArgs(names, arg, m)</span>
+}
+
+// private interface to generate a list of interfaces from a given struct
+// type, given a list of names to pull out of the struct.  Used by public
+// BindStruct interface.
+func bindArgs(names []string, arg any, m *reflectx.Mapper) ([]any, error) <span class="cov8" title="1">{
+        arglist := make([]any, 0, len(names))
+
+        // grab the indirected value of arg
+        var v reflect.Value
+        for v = reflect.ValueOf(arg); v.Kind() == reflect.Ptr; </span><span class="cov8" title="1">{
+                v = v.Elem()
+        }</span>
+
+        <span class="cov8" title="1">err := m.TraversalsByNameFunc(v.Type(), names, func(i int, t []int) error </span><span class="cov8" title="1">{
+                if len(t) == 0 </span><span class="cov0" title="0">{
+                        return fmt.Errorf("could not find name %s in %#v", names[i], arg)
+                }</span>
+
+                <span class="cov8" title="1">val := reflectx.FieldByIndexesReadOnly(v, t)
+                arglist = append(arglist, val.Interface())
+
+                return nil</span>
+        })
+
+        <span class="cov8" title="1">return arglist, err</span>
+}
+
+// like bindArgs, but for maps.
+func bindMapArgs(names []string, arg map[string]any) ([]any, error) <span class="cov8" title="1">{
+        arglist := make([]any, 0, len(names))
+
+        for _, name := range names </span><span class="cov8" title="1">{
+                val, ok := arg[name]
+                if !ok </span><span class="cov0" title="0">{
+                        return arglist, fmt.Errorf("could not find name %s in %#v", name, arg)
+                }</span>
+                <span class="cov8" title="1">arglist = append(arglist, val)</span>
+        }
+        <span class="cov8" title="1">return arglist, nil</span>
+}
+
+// bindStruct binds a named parameter query with fields from a struct argument.
+// The rules for binding field names to parameter names follow the same
+// conventions as for StructScan, including obeying the `db` struct tags.
+func bindStruct(bindType int, query string, arg any, m *reflectx.Mapper) (string, []any, error) <span class="cov8" title="1">{
+        compiled, err := compileNamedQuery([]byte(query), bindType)
+        if err != nil </span><span class="cov0" title="0">{
+                return "", []any{}, err
+        }</span>
+
+        <span class="cov8" title="1">arglist, err := bindAnyArgs(compiled.names, arg, m)
+        if err != nil </span><span class="cov0" title="0">{
+                return "", []any{}, err
+        }</span>
+
+        <span class="cov8" title="1">return compiled.query, arglist, nil</span>
+}
+
+func fixBound(cq *compiledQueryResult, loop int) <span class="cov8" title="1">{
+        if cq.valuesStart == nil || cq.valuesEnd == nil </span><span class="cov8" title="1">{
+                return
+        }</span>
+        <span class="cov8" title="1">buffer := bytes.NewBuffer(make([]byte, 0, (int(*cq.valuesEnd-1)-int(*cq.valuesStart))*loop+
+                // bytes for commas, too
+                (loop-1)+
+                // plus the query
+                (len(cq.query)-int(*cq.valuesEnd)+int(*cq.valuesStart))))
+
+        buffer.WriteString(cq.query[0:*cq.valuesEnd])
+        for i := 0; i &lt; loop-1; i++ </span><span class="cov8" title="1">{
+                buffer.WriteString(",")
+                buffer.WriteString(cq.query[*cq.valuesStart:*cq.valuesEnd])
+        }</span>
+        <span class="cov8" title="1">buffer.WriteString(cq.query[*cq.valuesEnd:])
+        cq.query = buffer.String()</span>
+}
+
+// bindArray binds a named parameter query with fields from an array or slice of
+// structs argument.
+func bindArray(bindType int, query string, arg any, m *reflectx.Mapper) (string, []any, error) <span class="cov8" title="1">{
+        // do the initial binding with QUESTION;  if bindType is not question,
+        // we can rebind it at the end.
+        compiled, err := compileNamedQuery([]byte(query), QUESTION)
+        if err != nil </span><span class="cov0" title="0">{
+                return "", []any{}, err
+        }</span>
+        <span class="cov8" title="1">arrayValue := reflect.ValueOf(arg)
+        arrayLen := arrayValue.Len()
+        if arrayLen == 0 </span><span class="cov0" title="0">{
+                return "", []any{}, fmt.Errorf("length of array is 0: %#v", arg)
+        }</span>
+        <span class="cov8" title="1">arglist := make([]any, 0, len(compiled.names)*arrayLen)
+        for i := range arrayLen </span><span class="cov8" title="1">{
+                elemArglist, err := bindAnyArgs(compiled.names, arrayValue.Index(i).Interface(), m)
+                if err != nil </span><span class="cov0" title="0">{
+                        return "", []any{}, err
+                }</span>
+                <span class="cov8" title="1">arglist = append(arglist, elemArglist...)</span>
+        }
+        <span class="cov8" title="1">if arrayLen &gt; 1 </span><span class="cov8" title="1">{
+                fixBound(&amp;compiled, arrayLen)
+        }</span>
+        // adjust binding type if we weren't on question
+        <span class="cov8" title="1">bound := compiled.query
+        if bindType != QUESTION </span><span class="cov0" title="0">{
+                bound = Rebind(bindType, bound)
+        }</span>
+        <span class="cov8" title="1">return bound, arglist, nil</span>
+}
+
+// bindMap binds a named parameter query with a map of arguments.
+func bindMap(bindType int, query string, args map[string]any) (string, []any, error) <span class="cov8" title="1">{
+        compiled, err := compileNamedQuery([]byte(query), bindType)
+        if err != nil </span><span class="cov0" title="0">{
+                return "", []any{}, err
+        }</span>
+
+        <span class="cov8" title="1">arglist, err := bindMapArgs(compiled.names, args)
+        return compiled.query, arglist, err</span>
+}
+
+var namedParseConfigs = func() []sqltoken.Config <span class="cov8" title="1">{
+        configs := make([]sqltoken.Config, AT+1)
+        pg := sqltoken.PostgreSQLConfig()
+        pg.NoticeColonWord = true
+        pg.ColonWordIncludesUnicode = true
+        pg.NoticeDollarNumber = false
+        pg.NoticeQuestionMark = true
+        pg.SeparatePunctuation = true
+        configs[DOLLAR] = pg
+
+        ora := sqltoken.OracleConfig()
+        ora.ColonWordIncludesUnicode = true
+        ora.NoticeQuestionMark = true
+        ora.SeparatePunctuation = true
+        configs[NAMED] = ora
+
+        ssvr := sqltoken.SQLServerConfig()
+        ssvr.NoticeColonWord = true
+        ssvr.ColonWordIncludesUnicode = true
+        ssvr.NoticeAtWord = false
+        ssvr.SeparatePunctuation = true
+        configs[AT] = ssvr
+
+        mysql := sqltoken.MySQLConfig()
+        mysql.NoticeColonWord = true
+        mysql.ColonWordIncludesUnicode = true
+        mysql.NoticeQuestionMark = true
+        mysql.SeparatePunctuation = true
+        configs[QUESTION] = mysql
+        configs[UNKNOWN] = mysql
+        return configs
+}</span>()
+
+// -- Compilation of Named Queries
+
+// FIXME: this function isn't safe for unicode named params, as a failing test
+// can testify.  This is not a regression but a failure of the original code
+// as well.  It should be modified to range over runes in a string rather than
+// bytes, even though this is less convenient and slower.  Hopefully the
+// addition of the prepared NamedStmt (which will only do this once) will make
+// up for the slightly slower ad-hoc NamedExec/NamedQuery.
+
+type compiledQueryResult struct {
+        // the query string with the named parameters swapped out with bindvars
+        query string
+
+        // the name of the parameter
+        names []string
+
+        // if set, the start position of the VALUES argument list not including () (end inclusive)
+        valuesStart *uint32
+        valuesEnd   *uint32
+}
+
+// compile a NamedQuery into an unbound query (using the '?' bindvar) and
+// a list of names.
+func compileNamedQuery(qs []byte, bindType int) (compiledQueryResult, error) <span class="cov8" title="1">{
+        r := compiledQueryResult{
+                names: make([]string, 0, 10),
+        }
+        curpos := uint32(0)
+        rebound := make([]byte, 0, len(qs))
+        inValues := false
+        inValuesOpenCount := 0
+
+        currentVar := 1
+        tokens := sqltoken.Tokenize(string(qs), namedParseConfigs[bindType])
+
+        for _, token := range tokens </span><span class="cov8" title="1">{
+                if token.Type == sqltoken.Word &amp;&amp; strings.EqualFold("values", token.Text) &amp;&amp; !inValues </span><span class="cov8" title="1">{
+                        // current behavior: expand the first values and ignore the rest
+                        if r.valuesStart == nil </span><span class="cov8" title="1">{ // did we already parse a values statement?
+                                inValues = true
+                        }</span>
+                }
+                <span class="cov8" title="1">if inValues &amp;&amp; token.Type == sqltoken.Punctuation </span><span class="cov8" title="1">{
+                        if token.Text == "(" </span><span class="cov8" title="1">{
+                                start := curpos
+                                inValuesOpenCount += 1
+                                if r.valuesStart == nil </span><span class="cov8" title="1">{
+                                        r.valuesStart = &amp;start
+                                }</span>
+                        }
+                        <span class="cov8" title="1">if token.Text == ")" </span><span class="cov8" title="1">{
+                                inValuesOpenCount -= 1
+                                if inValuesOpenCount == 0 </span><span class="cov8" title="1">{
+                                        end := curpos + 1
+                                        r.valuesEnd = &amp;end
+                                        inValues = false
+                                }</span>
+                        }
+                }
+                <span class="cov8" title="1">if token.Type != sqltoken.ColonWord </span><span class="cov8" title="1">{
+                        rebound = append(rebound, ([]byte)(token.Text)...)
+                        curpos += uint32(len(token.Text))
+                        continue</span>
+                }
+                <span class="cov8" title="1">r.names = append(r.names, token.Text[1:])
+
+                newBound := ""
+                switch bindType </span>{
+                // oracle only supports named type bind vars even for positional
+                case NAMED:<span class="cov8" title="1">
+                        newBound = token.Text</span>
+                case QUESTION, UNKNOWN:<span class="cov8" title="1">
+                        newBound = "?"</span>
+                case DOLLAR:<span class="cov8" title="1">
+                        newBound = "$" + strconv.Itoa(currentVar)
+                        currentVar++</span>
+                case AT:<span class="cov8" title="1">
+                        newBound = "@p" + strconv.Itoa(currentVar)
+                        currentVar++</span>
+                }
+
+                <span class="cov8" title="1">rebound = append(rebound, []byte(newBound)...)
+                curpos += uint32(len(newBound))</span>
+        }
+
+        <span class="cov8" title="1">if inValues </span><span class="cov8" title="1">{
+                return r, fmt.Errorf("missing closing bracket in VALUES")
+        }</span>
+        <span class="cov8" title="1">r.query = string(rebound)
+        return r, nil</span>
+}
+
+// BindNamed binds a struct or a map to a query with named parameters.
+// DEPRECATED: use sqlx.Named` instead of this, it may be removed in future.
+func BindNamed(bindType int, query string, arg any) (string, []any, error) <span class="cov0" title="0">{
+        return bindNamedMapper(bindType, query, arg, mapper())
+}</span>
+
+// Named takes a query using named parameters and an argument and
+// returns a new query with a list of args that can be executed by
+// a database.  The return value uses the `?` bindvar.
+func Named(query string, arg any) (string, []any, error) <span class="cov0" title="0">{
+        return bindNamedMapper(QUESTION, query, arg, mapper())
+}</span>
+
+func bindNamedMapper(bindType int, query string, arg any, m *reflectx.Mapper) (string, []any, error) <span class="cov8" title="1">{
+        t := reflect.TypeOf(arg)
+        k := t.Kind()
+        switch </span>{
+        case k == reflect.Map &amp;&amp; t.Key().Kind() == reflect.String:<span class="cov8" title="1">
+                m, ok := convertMapStringInterface(arg)
+                if !ok </span><span class="cov8" title="1">{
+                        return "", nil, fmt.Errorf("sqlx.bindNamedMapper: unsupported map type: %T", arg)
+                }</span>
+                <span class="cov8" title="1">return bindMap(bindType, query, m)</span>
+        case k == reflect.Array || k == reflect.Slice:<span class="cov8" title="1">
+                return bindArray(bindType, query, arg, m)</span>
+        default:<span class="cov8" title="1">
+                return bindStruct(bindType, query, arg, m)</span>
+        }
+}
+
+// NamedQuery binds a named query and then runs Query on the result using the
+// provided Ext (sqlx.Tx, sqlx.Db).  It works with both structs and with
+// map[string]interface{} types.
+func NamedQuery(e Ext, query string, arg any) (*Rows, error) <span class="cov8" title="1">{
+        q, args, err := bindNamedMapper(BindType(e.DriverName()), query, arg, mapperFor(e))
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, err
+        }</span>
+        <span class="cov8" title="1">return e.Queryx(q, args...)</span>
+}
+
+// NamedExec uses BindStruct to get a query executable by the driver and
+// then runs Exec on the result.  Returns an error from the binding
+// or the query execution itself.
+func NamedExec(e Ext, query string, arg any) (sql.Result, error) <span class="cov8" title="1">{
+        q, args, err := bindNamedMapper(BindType(e.DriverName()), query, arg, mapperFor(e))
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, err
+        }</span>
+        <span class="cov8" title="1">return e.Exec(q, args...)</span>
+}
+</pre>
+		
+		<pre class="file" id="file2" style="display: none">package sqlx
+
+import (
+        "context"
+        "database/sql"
+        "iter"
+)
+
+// A union interface of contextPreparer and binder, required to be able to
+// prepare named statements with context (as the bindtype must be determined).
+type namedPreparerContext interface {
+        PreparerContext
+        binder
+}
+
+// PrepareNamedContext prepares a named statement for use on the database. Use `PrepareContext` on
+// the statement to ready a prepared statement to be used in a transaction.
+//
+// The returned statement operates within the transaction and will be closed
+// when the transaction has been committed or rolled back (you do not need to close it).
+func PrepareNamedContext[T any](ctx context.Context, p namedPreparerContext, query string) (*GenericNamedStmt[T], error) <span class="cov8" title="1">{
+        bindType := BindType(p.DriverName())
+        compiled, err := compileNamedQuery([]byte(query), bindType)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, err
+        }</span>
+        <span class="cov8" title="1">stmt, err := PreparexContext[T](ctx, p, compiled.query)
+        if err != nil </span><span class="cov8" title="1">{
+                return nil, err
+        }</span>
+        <span class="cov8" title="1">return &amp;GenericNamedStmt[T]{
+                QueryString: compiled.query,
+                Params:      compiled.names,
+                Stmt:        stmt,
+        }, nil</span>
+}
+
+// PrepareContext returns a transaction-specific prepared statement from
+// an existing statement.
+//
+// It's preferred to use this method over `Prepare` (without context) due to go internals, it
+// uses the connection found in context.
+//
+// The returned statement operates within the transaction and will be closed
+// when the transaction has been committed or rolled back (you do not need to close it).
+func (n *GenericNamedStmt[T]) PrepareContext(ctx context.Context, ndb Queryable) *GenericNamedStmt[T] <span class="cov0" title="0">{
+        tx, ok := ndb.(*Tx)
+        if !ok </span><span class="cov0" title="0">{
+                // not needed
+                return n
+        }</span>
+        <span class="cov0" title="0">return &amp;GenericNamedStmt[T]{
+                Params:      n.Params,
+                QueryString: n.QueryString,
+                Stmt: &amp;GenericStmt[T]{
+                        Stmt:    tx.StmtContext(ctx, n.Stmt.Stmt),
+                        options: n.Stmt.options,
+                        Mapper:  n.Stmt.Mapper,
+                },
+        }</span>
+}
+
+// ExecContext executes a named statement using the struct passed.
+// Any named placeholder parameters are replaced with fields from arg.
+func (n *GenericNamedStmt[T]) ExecContext(ctx context.Context, arg any) (sql.Result, error) <span class="cov8" title="1">{
+        args, err := bindAnyArgs(n.Params, arg, n.Stmt.Mapper)
+        if err != nil </span><span class="cov0" title="0">{
+                return *new(sql.Result), err
+        }</span>
+        <span class="cov8" title="1">return n.Stmt.ExecContext(ctx, args...)</span>
+}
+
+// QueryContext executes a named statement using the struct argument, returning rows.
+// Any named placeholder parameters are replaced with fields from arg.
+func (n *GenericNamedStmt[T]) QueryContext(ctx context.Context, arg any) (*sql.Rows, error) <span class="cov8" title="1">{
+        args, err := bindAnyArgs(n.Params, arg, n.Stmt.Mapper)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, err
+        }</span>
+        <span class="cov8" title="1">return n.Stmt.QueryContext(ctx, args...)</span>
+}
+
+// QueryRowContext executes a named statement against the database.  Because sqlx cannot
+// create a *sql.Row with an error condition pre-set for binding errors, sqlx
+// returns a *sqlx.Row instead.
+// Any named placeholder parameters are replaced with fields from arg.
+func (n *GenericNamedStmt[T]) QueryRowContext(ctx context.Context, arg any) *Row <span class="cov0" title="0">{
+        args, err := bindAnyArgs(n.Params, arg, n.Stmt.Mapper)
+        if err != nil </span><span class="cov0" title="0">{
+                return &amp;Row{err: err}
+        }</span>
+        <span class="cov0" title="0">return n.Stmt.QueryRowxContext(ctx, args...)</span>
+}
+
+// MustExecContext execs a NamedStmt, panicing on error
+// Any named placeholder parameters are replaced with fields from arg.
+func (n *GenericNamedStmt[T]) MustExecContext(ctx context.Context, arg any) sql.Result <span class="cov0" title="0">{
+        res, err := n.ExecContext(ctx, arg)
+        if err != nil </span><span class="cov0" title="0">{
+                panic(err)</span>
+        }
+        <span class="cov0" title="0">return res</span>
+}
+
+// QueryxContext using this NamedStmt
+// Any named placeholder parameters are replaced with fields from arg.
+func (n *GenericNamedStmt[T]) QueryxContext(ctx context.Context, arg any) (*Rows, error) <span class="cov8" title="1">{
+        r, err := n.QueryContext(ctx, arg)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, err
+        }</span>
+        <span class="cov8" title="1">return &amp;Rows{Rows: r, Mapper: n.Stmt.Mapper, options: n.Stmt.options}, err</span>
+}
+
+// QueryRowxContext this NamedStmt.  Because of limitations with QueryRow, this is
+// an alias for QueryRow.
+// Any named placeholder parameters are replaced with fields from arg.
+func (n *GenericNamedStmt[T]) QueryRowxContext(ctx context.Context, arg any) *Row <span class="cov0" title="0">{
+        return n.QueryRowContext(ctx, arg)
+}</span>
+
+// SelectContext using this NamedStmt
+// Any named placeholder parameters are replaced with fields from arg.
+func (n *GenericNamedStmt[T]) SelectContext(ctx context.Context, dest any, arg any) error <span class="cov8" title="1">{
+        rows, err := n.QueryxContext(ctx, arg)
+        if err != nil </span><span class="cov0" title="0">{
+                return err
+        }</span>
+        // if something happens here, we want to make sure the rows are Closed
+        <span class="cov8" title="1">defer rows.Close()
+        return scanAll(rows, dest, false)</span>
+}
+
+// GetContext using this NamedStmt
+// Any named placeholder parameters are replaced with fields from arg.
+func (n *GenericNamedStmt[T]) GetContext(ctx context.Context, dest any, arg any) error <span class="cov0" title="0">{
+        r := n.QueryRowxContext(ctx, arg)
+        return r.scanAny(dest, false)
+}</span>
+
+// OneContext get a single row using this NamedStmt
+// Any named placeholder parameters are replaced with fields from arg.
+func (n *GenericNamedStmt[T]) OneContext(ctx context.Context, arg any) (T, error) <span class="cov0" title="0">{
+        r := n.QueryRowxContext(ctx, arg)
+        var dest T
+        err := r.scanAny(&amp;dest, false)
+        return dest, err
+}</span>
+
+// AllContext performs a query using the NamedStmt and returns all rows for use with range.
+func (n *GenericNamedStmt[T]) AllContext(ctx context.Context, arg any) iter.Seq2[T, error] <span class="cov8" title="1">{
+        rows, err := n.QueryxContext(ctx, arg)
+        if err != nil </span><span class="cov0" title="0">{
+                panic(err)</span>
+        }
+
+        <span class="cov8" title="1">return func(yield func(T, error) bool) </span><span class="cov8" title="1">{
+                defer func(rows *Rows) </span><span class="cov8" title="1">{
+                        _ = rows.Close()
+                }</span>(rows)
+                <span class="cov8" title="1">for rows.Next() </span><span class="cov8" title="1">{
+                        if ctx.Err() != nil </span><span class="cov0" title="0">{
+                                return
+                        }</span>
+                        <span class="cov8" title="1">var dest T
+                        err := rows.StructScan(&amp;dest)
+                        if !yield(dest, err) </span><span class="cov0" title="0">{
+                                return
+                        }</span>
+                }
+        }
+}
+
+// NamedQueryContext binds a named query and then runs Query on the result using the
+// provided Ext (sqlx.Tx, sqlx.Db).  It works with both structs and with
+// map[string]interface{} types.
+func NamedQueryContext(ctx context.Context, e ExtContext, query string, arg any) (*Rows, error) <span class="cov8" title="1">{
+        q, args, err := bindNamedMapper(BindType(e.DriverName()), query, arg, mapperFor(e))
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, err
+        }</span>
+        <span class="cov8" title="1">return e.QueryxContext(ctx, q, args...)</span>
+}
+
+// NamedExecContext uses BindStruct to get a query executable by the driver and
+// then runs Exec on the result.  Returns an error from the binding
+// or the query execution itself.
+func NamedExecContext(ctx context.Context, e ExtContext, query string, arg any) (sql.Result, error) <span class="cov8" title="1">{
+        q, args, err := bindNamedMapper(BindType(e.DriverName()), query, arg, mapperFor(e))
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, err
+        }</span>
+        <span class="cov8" title="1">return e.ExecContext(ctx, q, args...)</span>
+}
+</pre>
+		
+		<pre class="file" id="file3" style="display: none">// Package reflectx implements extensions to the standard reflect lib suitable
+// for implementing marshalling and unmarshalling packages.  The main Mapper type
+// allows for Go-compatible named attribute access, including accessing embedded
+// struct attributes and the ability to use  functions and struct tags to
+// customize field names.
+package reflectx
+
+import (
+        "reflect"
+        "runtime"
+        "strings"
+        "sync"
+)
+
+// A FieldInfo is metadata for a struct field.
+type FieldInfo struct {
+        Index    []int
+        Path     string
+        Field    reflect.StructField
+        Zero     reflect.Value
+        Name     string
+        Options  map[string]string
+        Embedded bool
+        Children []*FieldInfo
+        Parent   *FieldInfo
+}
+
+// A StructMap is an index of field metadata for a struct.
+type StructMap struct {
+        Tree  *FieldInfo
+        Index []*FieldInfo
+        Paths map[string]*FieldInfo
+        Names map[string]*FieldInfo
+        Leafs map[string][]*FieldInfo
+}
+
+// GetByPath returns a *FieldInfo for a given string path.
+func (f StructMap) GetByPath(path string) *FieldInfo <span class="cov8" title="1">{
+        return f.Paths[path]
+}</span>
+
+// GetByTraversal returns a *FieldInfo for a given integer path.  It is
+// analogous to reflect.FieldByIndex, but using the cached traversal
+// rather than re-executing the reflect machinery each time.
+func (f StructMap) GetByTraversal(index []int) *FieldInfo <span class="cov8" title="1">{
+        if len(index) == 0 </span><span class="cov8" title="1">{
+                return nil
+        }</span>
+
+        <span class="cov8" title="1">tree := f.Tree
+        for _, i := range index </span><span class="cov8" title="1">{
+                if i &gt;= len(tree.Children) || tree.Children[i] == nil </span><span class="cov8" title="1">{
+                        return nil
+                }</span>
+                <span class="cov8" title="1">tree = tree.Children[i]</span>
+        }
+        <span class="cov8" title="1">return tree</span>
+}
+
+// Mapper is a general purpose mapper of names to struct fields.  A Mapper
+// behaves like most marshallers in the standard library, obeying a field tag
+// for name mapping but also providing a basic transform function.
+type Mapper struct {
+        cache      map[reflect.Type]*StructMap
+        tagName    string
+        tagMapFunc func(string) string
+        mapFunc    func(string) string
+        mutex      sync.Mutex
+}
+
+// NewMapper returns a new mapper using the tagName as its struct field tag.
+// If tagName is the empty string, it is ignored.
+func NewMapper(tagName string) *Mapper <span class="cov8" title="1">{
+        return &amp;Mapper{
+                cache:   make(map[reflect.Type]*StructMap),
+                tagName: tagName,
+        }
+}</span>
+
+// NewMapperTagFunc returns a new mapper which contains a mapper for field names
+// AND a mapper for tag values.  This is useful for tags like json which can
+// have values like "name,omitempty".
+func NewMapperTagFunc(tagName string, mapFunc, tagMapFunc func(string) string) *Mapper <span class="cov8" title="1">{
+        return &amp;Mapper{
+                cache:      make(map[reflect.Type]*StructMap),
+                tagName:    tagName,
+                mapFunc:    mapFunc,
+                tagMapFunc: tagMapFunc,
+        }
+}</span>
+
+// NewMapperFunc returns a new mapper which optionally obeys a field tag and
+// a struct field name mapper func given by f.  Tags will take precedence, but
+// for any other field, the mapped name will be f(field.Name)
+func NewMapperFunc(tagName string, f func(string) string) *Mapper <span class="cov8" title="1">{
+        return &amp;Mapper{
+                cache:   make(map[reflect.Type]*StructMap),
+                tagName: tagName,
+                mapFunc: f,
+        }
+}</span>
+
+// TypeMap returns a mapping of field strings to int slices representing
+// the traversal down the struct to reach the field.
+func (m *Mapper) TypeMap(t reflect.Type) *StructMap <span class="cov8" title="1">{
+        m.mutex.Lock()
+        mapping, ok := m.cache[t]
+        if !ok </span><span class="cov8" title="1">{
+                mapping = getMapping(t, m.tagName, m.mapFunc, m.tagMapFunc)
+                m.cache[t] = mapping
+        }</span>
+        <span class="cov8" title="1">m.mutex.Unlock()
+        return mapping</span>
+}
+
+// FieldMap returns the mapper's mapping of field names to reflect values.  Panics
+// if v's Kind is not Struct, or v is not Indirectable to a struct kind.
+func (m *Mapper) FieldMap(v reflect.Value) map[string]reflect.Value <span class="cov8" title="1">{
+        v = reflect.Indirect(v)
+        mustBe(v, reflect.Struct)
+
+        r := map[string]reflect.Value{}
+        tm := m.TypeMap(v.Type())
+        for tagName, fi := range tm.Names </span><span class="cov8" title="1">{
+                r[tagName] = FieldByIndexes(v, fi.Index)
+        }</span>
+        <span class="cov8" title="1">return r</span>
+}
+
+// FieldByName returns a field by its mapped name as a reflect.Value.
+// Panics if v's Kind is not Struct or v is not Indirectable to a struct Kind.
+// Returns zero Value if the name is not found.
+func (m *Mapper) FieldByName(v reflect.Value, name string) reflect.Value <span class="cov8" title="1">{
+        v = reflect.Indirect(v)
+        mustBe(v, reflect.Struct)
+
+        tm := m.TypeMap(v.Type())
+        fi, ok := tm.Names[name]
+        if !ok </span><span class="cov8" title="1">{
+                return v
+        }</span>
+        <span class="cov8" title="1">return FieldByIndexes(v, fi.Index)</span>
+}
+
+// FieldsByName returns a slice of values corresponding to the slice of names
+// for the value.  Panics if v's Kind is not Struct or v is not Indirectable
+// to a struct Kind.  Returns zero Value for each name not found.
+func (m *Mapper) FieldsByName(v reflect.Value, names []string) []reflect.Value <span class="cov8" title="1">{
+        v = reflect.Indirect(v)
+        mustBe(v, reflect.Struct)
+
+        tm := m.TypeMap(v.Type())
+        vals := make([]reflect.Value, 0, len(names))
+        for _, name := range names </span><span class="cov8" title="1">{
+                fi, ok := tm.Names[name]
+                if !ok </span><span class="cov8" title="1">{
+                        vals = append(vals, *new(reflect.Value))
+                }</span> else<span class="cov8" title="1"> {
+                        vals = append(vals, FieldByIndexes(v, fi.Index))
+                }</span>
+        }
+        <span class="cov8" title="1">return vals</span>
+}
+
+// TraversalsByName returns a slice of int slices which represent the struct
+// traversals for each mapped name.  Panics if t is not a struct or Indirectable
+// to a struct.  Returns empty int slice for each name not found.
+func (m *Mapper) TraversalsByName(t reflect.Type, names []string) [][]int <span class="cov8" title="1">{
+        r := make([][]int, 0, len(names))
+        _ = m.TraversalsByNameFunc(t, names, func(_ int, i []int) error </span><span class="cov8" title="1">{
+                if i == nil </span><span class="cov8" title="1">{
+                        r = append(r, []int{})
+                }</span> else<span class="cov8" title="1"> {
+                        r = append(r, i)
+                }</span>
+
+                <span class="cov8" title="1">return nil</span>
+        })
+        <span class="cov8" title="1">return r</span>
+}
+
+// TraversalsByNameFunc traverses the mapped names and calls fn with the index of
+// each name and the struct traversal represented by that name. Panics if t is not
+// a struct or Indirectable to a struct. Returns the first error returned by fn or nil.
+func (m *Mapper) TraversalsByNameFunc(t reflect.Type, names []string, fn func(int, []int) error) error <span class="cov8" title="1">{
+        t = Deref(t)
+        mustBe(t, reflect.Struct)
+        tm := m.TypeMap(t)
+        nameCounter := make(map[string]int, len(names))
+
+        for i, name := range names </span><span class="cov8" title="1">{
+                fi, ok := tm.Names[name]
+                if !ok </span><span class="cov8" title="1">{
+                        if leafs, lok := tm.Leafs[name]; lok </span><span class="cov8" title="1">{
+                                nameCount := nameCounter[name]
+                                if nameCount &gt;= len(leafs) </span><span class="cov8" title="1">{
+                                        // don't break existing queries, before these would be assigned to the same field
+                                        if len(leafs) &gt; 0 </span><span class="cov8" title="1">{
+                                                if err := fn(i, leafs[0].Index); err != nil </span><span class="cov0" title="0">{
+                                                        return err
+                                                }</span>
+                                        } else<span class="cov0" title="0"> {
+                                                // too many, not found
+                                                if err := fn(i, nil); err != nil </span><span class="cov0" title="0">{
+                                                        return err
+                                                }</span>
+                                        }
+                                } else<span class="cov8" title="1"> {
+                                        fi = leafs[nameCount]
+                                        nameCounter[fi.Name]++
+                                        if err := fn(i, fi.Index); err != nil </span><span class="cov0" title="0">{
+                                                return err
+                                        }</span>
+                                }
+                        } else<span class="cov8" title="1"> {
+                                nameCounter[name]++
+                                if err := fn(i, nil); err != nil </span><span class="cov0" title="0">{
+                                        return err
+                                }</span>
+                        }
+                } else<span class="cov8" title="1"> {
+                        nameCounter[fi.Name]++
+                        if err := fn(i, fi.Index); err != nil </span><span class="cov0" title="0">{
+                                return err
+                        }</span>
+                }
+        }
+        <span class="cov8" title="1">return nil</span>
+}
+
+// FieldByIndexes returns a value for the field given by the struct traversal
+// for the given value.
+func FieldByIndexes(v reflect.Value, indexes []int) reflect.Value <span class="cov8" title="1">{
+        for _, i := range indexes </span><span class="cov8" title="1">{
+                v = reflect.Indirect(v).Field(i)
+                // if this is a pointer and it's nil, allocate a new value and set it
+                if v.Kind() == reflect.Ptr &amp;&amp; v.IsNil() </span><span class="cov8" title="1">{
+                        v.Set(reflect.New(v.Type().Elem()))
+                }</span>
+                <span class="cov8" title="1">if v.Kind() == reflect.Map &amp;&amp; v.IsNil() </span><span class="cov8" title="1">{
+                        v.Set(reflect.MakeMap(v.Type()))
+                }</span>
+        }
+        <span class="cov8" title="1">return v</span>
+}
+
+// FieldByIndexesReadOnly returns a value for a particular struct traversal,
+// but is not concerned with allocating nil pointers because the value is
+// going to be used for reading and not setting.
+func FieldByIndexesReadOnly(v reflect.Value, indexes []int) reflect.Value <span class="cov8" title="1">{
+        for _, i := range indexes </span><span class="cov8" title="1">{
+                v = reflect.Indirect(v).Field(i)
+        }</span>
+        <span class="cov8" title="1">return v</span>
+}
+
+// Deref is Indirect for reflect.Types
+func Deref(t reflect.Type) reflect.Type <span class="cov8" title="1">{
+        if t.Kind() == reflect.Ptr </span><span class="cov8" title="1">{
+                t = t.Elem()
+        }</span>
+        <span class="cov8" title="1">return t</span>
+}
+
+// -- helpers &amp; utilities --
+
+type kinder interface {
+        Kind() reflect.Kind
+}
+
+// mustBe checks a value against a kind, panicing with a reflect.ValueError
+// if the kind isn't that which is required.
+func mustBe(v kinder, expected reflect.Kind) <span class="cov8" title="1">{
+        if k := v.Kind(); k != expected </span><span class="cov8" title="1">{
+                panic(&amp;reflect.ValueError{Method: methodName(), Kind: k})</span>
+        }
+}
+
+// methodName returns the caller of the function calling methodName
+func methodName() string <span class="cov8" title="1">{
+        pc, _, _, _ := runtime.Caller(2)
+        f := runtime.FuncForPC(pc)
+        if f == nil </span><span class="cov0" title="0">{
+                return "unknown method"
+        }</span>
+        <span class="cov8" title="1">return f.Name()</span>
+}
+
+type typeQueue struct {
+        t  reflect.Type
+        fi *FieldInfo
+        pp string // Parent path
+}
+
+// A copying append that creates a new slice each time.
+func apnd(is []int, i int) []int <span class="cov8" title="1">{
+        x := make([]int, len(is)+1)
+        copy(x, is)
+        x[len(x)-1] = i
+        return x
+}</span>
+
+type mapf func(string) string
+
+// parseName parses the tag and the target name for the given field using
+// the tagName (eg 'json' for `json:"foo"` tags), mapFunc for mapping the
+// field's name to a target name, and tagMapFunc for mapping the tag to
+// a target name.
+func parseName(field reflect.StructField, tagName string, mapFunc, tagMapFunc mapf) (tag, fieldName string) <span class="cov8" title="1">{
+        // first, set the fieldName to the field's name
+        fieldName = field.Name
+        // if a mapFunc is set, use that to override the fieldName
+        if mapFunc != nil </span><span class="cov8" title="1">{
+                fieldName = mapFunc(fieldName)
+        }</span>
+
+        // if there's no tag to look for, return the field name
+        <span class="cov8" title="1">if tagName == "" </span><span class="cov8" title="1">{
+                return "", fieldName
+        }</span>
+
+        // if this tag is not set using the normal convention in the tag,
+        // then return the fieldname..  this check is done because according
+        // to the reflect documentation:
+        //    If the tag does not have the conventional format,
+        //    the value returned by Get is unspecified.
+        // which doesn't sound great.
+        <span class="cov8" title="1">if !strings.Contains(string(field.Tag), tagName+":") </span><span class="cov8" title="1">{
+                return "", fieldName
+        }</span>
+
+        // at this point we're fairly sure that we have a tag, so lets pull it out
+        <span class="cov8" title="1">tag = field.Tag.Get(tagName)
+
+        // if we have a mapper function, call it on the whole tag
+        // XXX: this is a change from the old version, which pulled out the name
+        // before the tagMapFunc could be run, but I think this is the right way
+        if tagMapFunc != nil </span><span class="cov8" title="1">{
+                tag = tagMapFunc(tag)
+        }</span>
+
+        // finally, split the options from the name
+        <span class="cov8" title="1">parts := strings.Split(tag, ",")
+        fieldName = parts[0]
+
+        return tag, fieldName</span>
+}
+
+// parseOptions parses options out of a tag string, skipping the name
+func parseOptions(tag string) map[string]string <span class="cov8" title="1">{
+        parts := strings.Split(tag, ",")
+        options := make(map[string]string, len(parts))
+        if len(parts) &gt; 1 </span><span class="cov8" title="1">{
+                for _, opt := range parts[1:] </span><span class="cov8" title="1">{
+                        // short circuit potentially expensive split op
+                        if strings.Contains(opt, "=") </span><span class="cov8" title="1">{
+                                kv := strings.Split(opt, "=")
+                                options[kv[0]] = kv[1]
+                                continue</span>
+                        }
+                        <span class="cov8" title="1">options[opt] = ""</span>
+                }
+        }
+        <span class="cov8" title="1">return options</span>
+}
+
+// getMapping returns a mapping for the t type, using the tagName, mapFunc and
+// tagMapFunc to determine the canonical names of fields.
+func getMapping(t reflect.Type, tagName string, mapFunc, tagMapFunc mapf) *StructMap <span class="cov8" title="1">{
+        m := []*FieldInfo{}
+
+        root := &amp;FieldInfo{}
+        queue := []typeQueue{}
+        queue = append(queue, typeQueue{Deref(t), root, ""})
+
+QueueLoop:
+        for len(queue) != 0 </span><span class="cov8" title="1">{
+                // pop the first item off of the queue
+                tq := queue[0]
+                queue = queue[1:]
+
+                // ignore recursive field
+                for p := tq.fi.Parent; p != nil; p = p.Parent </span><span class="cov8" title="1">{
+                        if tq.fi.Field.Type == p.Field.Type </span><span class="cov8" title="1">{
+                                continue QueueLoop</span>
+                        }
+                }
+
+                <span class="cov8" title="1">nChildren := 0
+                if tq.t.Kind() == reflect.Struct </span><span class="cov8" title="1">{
+                        nChildren = tq.t.NumField()
+                }</span>
+                <span class="cov8" title="1">tq.fi.Children = make([]*FieldInfo, nChildren)
+
+                // iterate through all of its fields
+                for fieldPos := 0; fieldPos &lt; nChildren; fieldPos++ </span><span class="cov8" title="1">{
+
+                        f := tq.t.Field(fieldPos)
+
+                        // parse the tag and the target name using the mapping options for this field
+                        tag, name := parseName(f, tagName, mapFunc, tagMapFunc)
+
+                        // if the name is "-", disabled via a tag, skip it
+                        if name == "-" </span><span class="cov8" title="1">{
+                                continue</span>
+                        }
+
+                        <span class="cov8" title="1">fi := FieldInfo{
+                                Field:   f,
+                                Name:    name,
+                                Zero:    reflect.New(f.Type).Elem(),
+                                Options: parseOptions(tag),
+                        }
+
+                        // if the path is empty this path is just the name
+                        if tq.pp == "" </span><span class="cov8" title="1">{
+                                fi.Path = fi.Name
+                        }</span> else<span class="cov8" title="1"> {
+                                fi.Path = tq.pp + "." + fi.Name
+                        }</span>
+
+                        // skip unexported fields
+                        <span class="cov8" title="1">if len(f.PkgPath) != 0 &amp;&amp; !f.Anonymous </span><span class="cov8" title="1">{
+                                continue</span>
+                        }
+
+                        // bfs search of anonymous embedded structs
+                        <span class="cov8" title="1">if f.Anonymous </span><span class="cov8" title="1">{
+                                pp := tq.pp
+                                if tag != "" </span><span class="cov8" title="1">{
+                                        pp = fi.Path
+                                }</span>
+
+                                <span class="cov8" title="1">fi.Embedded = true
+                                fi.Index = apnd(tq.fi.Index, fieldPos)
+                                nChildren := 0
+                                ft := Deref(f.Type)
+                                if ft.Kind() == reflect.Struct </span><span class="cov8" title="1">{
+                                        nChildren = ft.NumField()
+                                }</span>
+                                <span class="cov8" title="1">fi.Children = make([]*FieldInfo, nChildren)
+                                queue = append(queue, typeQueue{Deref(f.Type), &amp;fi, pp})</span>
+                        } else<span class="cov8" title="1"> if fi.Zero.Kind() == reflect.Struct || (fi.Zero.Kind() == reflect.Ptr &amp;&amp; fi.Zero.Type().Elem().Kind() == reflect.Struct) </span><span class="cov8" title="1">{
+                                fi.Index = apnd(tq.fi.Index, fieldPos)
+                                fi.Children = make([]*FieldInfo, Deref(f.Type).NumField())
+                                queue = append(queue, typeQueue{Deref(f.Type), &amp;fi, fi.Path})
+                        }</span>
+
+                        <span class="cov8" title="1">fi.Index = apnd(tq.fi.Index, fieldPos)
+                        fi.Parent = tq.fi
+                        tq.fi.Children[fieldPos] = &amp;fi
+                        m = append(m, &amp;fi)</span>
+                }
+        }
+
+        <span class="cov8" title="1">flds := &amp;StructMap{
+                Index: m,
+                Tree:  root,
+                Paths: map[string]*FieldInfo{},
+                Names: map[string]*FieldInfo{},
+                Leafs: map[string][]*FieldInfo{},
+        }
+        for _, fi := range flds.Index </span><span class="cov8" title="1">{
+                // check if nothing has already been pushed with the same path
+                // sometimes you can choose to override a type using embedded struct
+                fld, ok := flds.Paths[fi.Path]
+                if !ok || fld.Embedded </span><span class="cov8" title="1">{
+                        flds.Paths[fi.Path] = fi
+                        if fi.Name != "" &amp;&amp; !fi.Embedded </span><span class="cov8" title="1">{
+                                flds.Names[fi.Path] = fi
+                                mappedName := fi.Name
+                                if mapFunc != nil </span><span class="cov8" title="1">{
+                                        mappedName = mapFunc(mappedName)
+                                }</span>
+                                <span class="cov8" title="1">if _, lok := flds.Leafs[mappedName]; !lok </span><span class="cov8" title="1">{
+                                        flds.Leafs[mappedName] = []*FieldInfo{}
+                                }</span>
+                                <span class="cov8" title="1">flds.Leafs[mappedName] = append(flds.Leafs[mappedName], fi)</span>
+                        }
+                }
+        }
+
+        <span class="cov8" title="1">return flds</span>
+}
+</pre>
+		
+		<pre class="file" id="file4" style="display: none">package sqlx
+
+import (
+        "context"
+        "database/sql"
+        "database/sql/driver"
+        "errors"
+        "fmt"
+        "iter"
+        "os"
+        "path/filepath"
+        "reflect"
+        "strings"
+        "sync"
+
+        "github.com/vinovest/sqlx/reflectx"
+)
+
+// ErrMultiRows is returned by functions which are expected to work with result sets
+// that only contain a single row but multiple rows were returned.
+// This typically indicates an issue with the query such as a missing join criteria or
+// limit condition or the use of Get(...) when Select(...) was intended.
+var ErrMultiRows = errors.New("sql: multiple rows returned")
+
+// Although the NameMapper is convenient, in practice it should not
+// be relied on except for application code.  If you are writing a library
+// that uses sqlx, you should be aware that the name mappings you expect
+// can be overridden by your user's application.
+
+// NameMapper is used to map column names to struct field names.  By default,
+// it uses strings.ToLower to lowercase struct field names.  It can be set
+// to whatever you want, but it is encouraged to be set before sqlx is used
+// as name-to-field mappings are cached after first use on a type.
+var NameMapper = strings.ToLower
+var origMapper = reflect.ValueOf(NameMapper)
+
+// Rather than creating on init, this is created when necessary so that
+// importers have time to customize the NameMapper.
+var mpr *reflectx.Mapper
+
+// mprMu protects mpr.
+var mprMu sync.Mutex
+
+// mapper returns a valid mapper using the configured NameMapper func.
+func mapper() *reflectx.Mapper <span class="cov8" title="1">{
+        mprMu.Lock()
+        defer mprMu.Unlock()
+
+        if mpr == nil </span><span class="cov8" title="1">{
+                mpr = reflectx.NewMapperFunc("db", NameMapper)
+        }</span> else<span class="cov8" title="1"> if origMapper != reflect.ValueOf(NameMapper) </span><span class="cov0" title="0">{
+                // if NameMapper has changed, create a new mapper
+                mpr = reflectx.NewMapperFunc("db", NameMapper)
+                origMapper = reflect.ValueOf(NameMapper)
+        }</span>
+        <span class="cov8" title="1">return mpr</span>
+}
+
+// isScannable takes the reflect.Type and the actual dest value and returns
+// whether or not it's Scannable.  Something is scannable if:
+//   - it is not a struct
+//   - it implements sql.Scanner
+//   - it has no exported fields
+func isScannable(t reflect.Type) bool <span class="cov8" title="1">{
+        if reflect.PointerTo(t).Implements(_scannerInterface) </span><span class="cov8" title="1">{
+                return true
+        }</span>
+        <span class="cov8" title="1">if t.Kind() != reflect.Struct </span><span class="cov8" title="1">{
+                return true
+        }</span>
+
+        // it's not important that we use the right mapper for this particular object,
+        // we're only concerned on how many exported fields this struct has
+        <span class="cov8" title="1">return len(mapper().TypeMap(t).Index) == 0</span>
+}
+
+// ColScanner is an interface used by MapScan and SliceScan
+type ColScanner interface {
+        Columns() ([]string, error)
+        Scan(dest ...any) error
+        Err() error
+}
+
+// Queryer is an interface used by Get and Select
+type Queryer interface {
+        Query(query string, args ...any) (*sql.Rows, error)
+        Queryx(query string, args ...any) (*Rows, error)
+        QueryRowx(query string, args ...any) *Row
+}
+
+// Execer is an interface used by MustExec and LoadFile
+type Execer interface {
+        Exec(query string, args ...any) (sql.Result, error)
+}
+
+// Binder is an interface for something which can bind queries (Tx, DB)
+type binder interface {
+        DriverName() string
+        Rebind(string) string
+        BindNamed(string, any) (string, []any, error)
+}
+
+// Ext is a union interface which can bind, query, and exec, used by
+// NamedQuery and NamedExec.
+type Ext interface {
+        binder
+        Queryer
+        Execer
+}
+
+// Preparer is an interface used by Preparex.
+type Preparer interface {
+        Prepare(query string) (*sql.Stmt, error)
+}
+
+// work around for type assertion with generics
+type optionalContainer interface {
+        getOptions() *dbOptions
+}
+
+// getOptions get options for the interface
+func getOptions(i any) *dbOptions <span class="cov8" title="1">{
+        switch v := i.(type) </span>{
+        case DB:<span class="cov0" title="0">
+                return v.options</span>
+        case *DB:<span class="cov8" title="1">
+                return v.options</span>
+        case Tx:<span class="cov0" title="0">
+                return v.options</span>
+        case *Tx:<span class="cov0" title="0">
+                return v.options</span>
+        case Conn:<span class="cov0" title="0">
+                return v.options</span>
+        case *Conn:<span class="cov8" title="1">
+                return v.options</span>
+        case *Row:<span class="cov8" title="1">
+                return v.options</span>
+        case Row:<span class="cov0" title="0">
+                return v.options</span>
+        case *Rows:<span class="cov8" title="1">
+                return v.options</span>
+        case Rows:<span class="cov0" title="0">
+                return v.options</span>
+        case optionalContainer:<span class="cov8" title="1">
+                return v.getOptions()</span>
+        default:<span class="cov8" title="1">
+                return &amp;dbOptions{}</span>
+        }
+}
+
+func mapperFor(i any) *reflectx.Mapper <span class="cov8" title="1">{
+        switch i := i.(type) </span>{
+        case DB:<span class="cov0" title="0">
+                return i.Mapper</span>
+        case *DB:<span class="cov8" title="1">
+                return i.Mapper</span>
+        case Tx:<span class="cov0" title="0">
+                return i.Mapper</span>
+        case *Tx:<span class="cov0" title="0">
+                return i.Mapper</span>
+        default:<span class="cov8" title="1">
+                return mapper()</span>
+        }
+}
+
+var _scannerInterface = reflect.TypeFor[sql.Scanner]()
+
+//lint:ignore U1000 ignoring this for now
+var _valuerInterface = reflect.TypeFor[driver.Valuer]()
+
+// Row is a reimplementation of sql.Row in order to gain access to the underlying
+// sql.Rows.Columns() data, necessary for StructScan.
+type Row struct {
+        err     error
+        options *dbOptions
+        rows    *sql.Rows
+        Mapper  *reflectx.Mapper
+}
+
+// Scan is a fixed implementation of sql.Row.Scan, which does not discard the
+// underlying error from the internal rows object if it exists.
+// Returns ErrMultiRows if the result set contains more than one row.
+func (r *Row) Scan(dest ...any) error <span class="cov8" title="1">{
+        if r.err != nil </span><span class="cov0" title="0">{
+                return r.err
+        }</span>
+
+        // clone all []byte that the driver returned since we're about to close
+        // the Rows in our defer, when we return from this function.
+        // the contract with the driver.Next(...) interface is that it
+        // can return slices into read-only temporary memory that's
+        // only valid until the next Scan/Close.
+        <span class="cov8" title="1">defer r.rows.Close()
+        for _, dp := range dest </span><span class="cov8" title="1">{
+                if _, ok := dp.(*sql.RawBytes); ok </span><span class="cov0" title="0">{
+                        return errors.New("sql: RawBytes isn't allowed on Row.Scan")
+                }</span>
+        }
+
+        <span class="cov8" title="1">if !r.rows.Next() </span><span class="cov8" title="1">{
+                if err := r.rows.Err(); err != nil </span><span class="cov0" title="0">{
+                        return err
+                }</span>
+                <span class="cov8" title="1">return sql.ErrNoRows</span>
+        }
+        <span class="cov8" title="1">if err := r.rows.Scan(dest...); err != nil </span><span class="cov0" title="0">{
+                return err
+        }</span>
+
+        <span class="cov8" title="1">if r.rows.Next() </span><span class="cov8" title="1">{
+                return ErrMultiRows
+        }</span> else<span class="cov8" title="1"> if err := r.rows.Err(); err != nil </span><span class="cov0" title="0">{
+                return err
+        }</span>
+
+        // Make sure the query can be processed to completion with no errors.
+        <span class="cov8" title="1">if err := r.rows.Close(); err != nil </span><span class="cov0" title="0">{
+                return err
+        }</span>
+        <span class="cov8" title="1">return nil</span>
+}
+
+// Columns returns the underlying sql.Rows.Columns(), or the deferred error usually
+// returned by Row.Scan()
+func (r *Row) Columns() ([]string, error) <span class="cov8" title="1">{
+        if r.err != nil </span><span class="cov0" title="0">{
+                return []string{}, r.err
+        }</span>
+        <span class="cov8" title="1">return r.rows.Columns()</span>
+}
+
+// ColumnTypes returns the underlying sql.Rows.ColumnTypes(), or the deferred error
+func (r *Row) ColumnTypes() ([]*sql.ColumnType, error) <span class="cov0" title="0">{
+        if r.err != nil </span><span class="cov0" title="0">{
+                return []*sql.ColumnType{}, r.err
+        }</span>
+        <span class="cov0" title="0">return r.rows.ColumnTypes()</span>
+}
+
+// Err returns the error encountered while scanning.
+func (r *Row) Err() error <span class="cov0" title="0">{
+        return r.err
+}</span>
+
+// Queryable includes all methods shared by sqlx.DB and sqlx.Tx, allowing
+// either type to be used interchangeably.
+type Queryable interface {
+        Ext
+        ExecerContext
+        PreparerContext
+        QueryerContext
+        Preparer
+
+        GetContext(context.Context, any, string, ...any) error
+        SelectContext(context.Context, any, string, ...any) error
+        Get(any, string, ...any) error
+        MustExecContext(context.Context, string, ...any) sql.Result
+        PreparexContext(context.Context, string) (*Stmt, error)
+        QueryRowContext(context.Context, string, ...any) *sql.Row
+        Select(any, string, ...any) error
+        QueryRow(string, ...any) *sql.Row
+        PrepareNamedContext(context.Context, string) (*NamedStmt, error)
+        PrepareNamed(string) (*NamedStmt, error)
+        Preparex(string) (*Stmt, error)
+        NamedExec(string, any) (sql.Result, error)
+        NamedExecContext(context.Context, string, any) (sql.Result, error)
+        MustExec(string, ...any) sql.Result
+        NamedQuery(string, any) (*Rows, error)
+}
+
+var _ Queryable = (*DB)(nil)
+var _ Queryable = (*Tx)(nil)
+
+type dbOptions struct {
+        unsafe bool
+}
+
+func (o *dbOptions) allowMissingFields() bool <span class="cov8" title="1">{
+        return o.unsafe
+}</span>
+
+// WithUnsafe in unsafe mode sqlx will do its best to continue despite scan issues like missing fields
+func WithUnsafe() func(*dbOptions) <span class="cov8" title="1">{
+        return func(opts *dbOptions) </span><span class="cov8" title="1">{
+                opts.unsafe = true
+        }</span>
+}
+
+// WithSetUnsafe in unsafe mode sqlx will do its best to continue despite scan issues like missing fields
+func WithSetUnsafe(v bool) func(*dbOptions) <span class="cov8" title="1">{
+        return func(opts *dbOptions) </span><span class="cov8" title="1">{
+                opts.unsafe = v
+        }</span>
+}
+
+// DB is a wrapper around sql.DB which keeps track of the driverName upon Open,
+// used mostly to automatically bind named queries using the right bindvars.
+type DB struct {
+        *sql.DB
+        driverName string
+        Mapper     *reflectx.Mapper
+        options    *dbOptions
+}
+
+// NewDb returns a new sqlx DB wrapper for a pre-existing *sql.DB. The
+// driverName of the original database is required for named query support.
+//
+// This function now accepts functional options as variadic arguments to configure
+// the database instance. Functional options are functions that modify the internal
+// dbOptions struct. For example:
+//
+//        db := sqlx.NewDb(existingDB, "mysql", sqlx.WithUnsafe())
+//
+// The above example enables unsafe mode, which allows sqlx to continue despite
+// scan issues like missing fields. You can also use WithSetUnsafe to explicitly
+// set the unsafe mode:
+//
+//        db := sqlx.NewDb(existingDB, "mysql", sqlx.WithSetUnsafe(true))
+//
+// You can pass multiple functional options to configure other aspects of the
+// database as needed.
+//
+//lint:ignore ST1003 changing this would break the package interface.
+func NewDb(db *sql.DB, driverName string, args ...func(*dbOptions)) *DB <span class="cov8" title="1">{
+        opts := &amp;dbOptions{}
+        for _, arg := range args </span><span class="cov0" title="0">{
+                arg(opts)
+        }</span>
+        <span class="cov8" title="1">return &amp;DB{DB: db, driverName: driverName, Mapper: mapper(), options: opts}</span>
+}
+
+// DriverName returns the driverName passed to the Open function for this DB.
+func (db *DB) DriverName() string <span class="cov8" title="1">{
+        return db.driverName
+}</span>
+
+// Open is the same as sql.Open, but returns an *sqlx.DB instead.
+func Open(driverName, dataSourceName string, args ...func(*dbOptions)) (*DB, error) <span class="cov8" title="1">{
+        opts := &amp;dbOptions{}
+        for _, arg := range args </span><span class="cov8" title="1">{
+                arg(opts)
+        }</span>
+        <span class="cov8" title="1">db, err := sql.Open(driverName, dataSourceName)
+        if err != nil </span><span class="cov8" title="1">{
+                return nil, err
+        }</span>
+        <span class="cov8" title="1">return &amp;DB{DB: db, driverName: driverName, Mapper: mapper(), options: opts}, err</span>
+}
+
+// MustOpen is the same as sql.Open, but returns an *sqlx.DB instead and panics on error.
+func MustOpen(driverName, dataSourceName string, args ...func(*dbOptions)) *DB <span class="cov0" title="0">{
+        db, err := Open(driverName, dataSourceName, args...)
+        if err != nil </span><span class="cov0" title="0">{
+                panic(err)</span>
+        }
+        <span class="cov0" title="0">return db</span>
+}
+
+// MapperFunc sets a new mapper for this db using the default sqlx struct tag
+// and the provided mapper function.
+func (db *DB) MapperFunc(mf func(string) string) <span class="cov8" title="1">{
+        db.Mapper = reflectx.NewMapperFunc("db", mf)
+}</span>
+
+// Rebind transforms a query from QUESTION to the DB driver's bindvar type.
+func (db *DB) Rebind(query string) string <span class="cov8" title="1">{
+        return Rebind(BindType(db.driverName), query)
+}</span>
+
+// Unsafe returns a version of DB which will silently succeed to scan when
+// columns in the SQL result have no fields in the destination struct.
+// sqlx.Stmt and sqlx.Tx which are created from this DB will inherit its
+// safety behavior.
+func (db *DB) Unsafe() *DB <span class="cov8" title="1">{
+        opts := *db.options
+        opts.unsafe = true
+        return &amp;DB{DB: db.DB, driverName: db.driverName, Mapper: db.Mapper, options: &amp;opts}
+}</span>
+
+// BindNamed binds a query using the DB driver's bindvar type.
+func (db *DB) BindNamed(query string, arg any) (string, []any, error) <span class="cov0" title="0">{
+        return bindNamedMapper(BindType(db.driverName), query, arg, db.Mapper)
+}</span>
+
+// NamedQuery using this DB.
+// Any named placeholder parameters are replaced with fields from arg.
+func (db *DB) NamedQuery(query string, arg any) (*Rows, error) <span class="cov8" title="1">{
+        return NamedQuery(db, query, arg)
+}</span>
+
+// NamedExec using this DB.
+// Any named placeholder parameters are replaced with fields from arg.
+func (db *DB) NamedExec(query string, arg any) (sql.Result, error) <span class="cov8" title="1">{
+        return NamedExec(db, query, arg)
+}</span>
+
+// Select using this DB.
+// Any placeholder parameters are replaced with supplied args.
+func (db *DB) Select(dest any, query string, args ...any) error <span class="cov8" title="1">{
+        return Select(db, dest, query, args...)
+}</span>
+
+// Get using this DB.
+// Any placeholder parameters are replaced with supplied args.
+// An error is returned if the result set is empty or contains more than one row.
+func (db *DB) Get(dest any, query string, args ...any) error <span class="cov8" title="1">{
+        return Get(db, dest, query, args...)
+}</span>
+
+// MustBegin starts a transaction, and panics on error.  Returns an *sqlx.Tx instead
+// of an *sql.Tx.
+func (db *DB) MustBegin() *Tx <span class="cov8" title="1">{
+        tx, err := db.Beginx()
+        if err != nil </span><span class="cov0" title="0">{
+                panic(err)</span>
+        }
+        <span class="cov8" title="1">return tx</span>
+}
+
+// Beginx begins a transaction and returns an *sqlx.Tx instead of an *sql.Tx.
+func (db *DB) Beginx() (*Tx, error) <span class="cov8" title="1">{
+        tx, err := db.DB.Begin()
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, err
+        }</span>
+        <span class="cov8" title="1">return &amp;Tx{Tx: tx, driverName: db.driverName, options: db.options, Mapper: db.Mapper}, err</span>
+}
+
+// Queryx queries the database and returns an *sqlx.Rows.
+// Any placeholder parameters are replaced with supplied args.
+func (db *DB) Queryx(query string, args ...any) (*Rows, error) <span class="cov8" title="1">{
+        r, err := db.DB.Query(query, args...)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, err
+        }</span>
+        <span class="cov8" title="1">return &amp;Rows{Rows: r, options: db.options, Mapper: db.Mapper}, err</span>
+}
+
+// QueryRowx queries the database and returns an *sqlx.Row.
+// Any placeholder parameters are replaced with supplied args.
+func (db *DB) QueryRowx(query string, args ...any) *Row <span class="cov8" title="1">{
+        rows, err := db.DB.Query(query, args...)
+        return &amp;Row{rows: rows, err: err, options: db.options, Mapper: db.Mapper}
+}</span>
+
+// MustExec (panic) runs MustExec using this database.
+// Any placeholder parameters are replaced with supplied args.
+func (db *DB) MustExec(query string, args ...any) sql.Result <span class="cov8" title="1">{
+        return MustExec(db, query, args...)
+}</span>
+
+// Preparex returns an sqlx.Stmt instead of a sql.Stmt
+func (db *DB) Preparex(query string) (*Stmt, error) <span class="cov8" title="1">{
+        return preparexStmt(db, query)
+}</span>
+
+// PrepareNamed returns an sqlx.NamedStmt
+func (db *DB) PrepareNamed(query string) (*NamedStmt, error) <span class="cov8" title="1">{
+        return PrepareNamed[any](db, query)
+}</span>
+
+// Conn is a wrapper around sql.Conn with extra functionality
+type Conn struct {
+        *sql.Conn
+        driverName string
+        options    *dbOptions
+        Mapper     *reflectx.Mapper
+}
+
+// Tx is an sqlx wrapper around sql.Tx with extra functionality
+type Tx struct {
+        *sql.Tx
+        driverName string
+        options    *dbOptions
+        Mapper     *reflectx.Mapper
+}
+
+// DriverName returns the driverName used by the DB which began this transaction.
+func (tx *Tx) DriverName() string <span class="cov0" title="0">{
+        return tx.driverName
+}</span>
+
+// Rebind a query within a transaction's bindvar type.
+func (tx *Tx) Rebind(query string) string <span class="cov8" title="1">{
+        return Rebind(BindType(tx.driverName), query)
+}</span>
+
+// Unsafe returns a version of Tx which will silently succeed to scan when
+// columns in the SQL result have no fields in the destination struct.
+func (tx *Tx) Unsafe() *Tx <span class="cov0" title="0">{
+        opts := *tx.options
+        opts.unsafe = true
+        return &amp;Tx{Tx: tx.Tx, driverName: tx.driverName, options: &amp;opts, Mapper: tx.Mapper}
+}</span>
+
+// BindNamed binds a query within a transaction's bindvar type.
+func (tx *Tx) BindNamed(query string, arg any) (string, []any, error) <span class="cov0" title="0">{
+        return bindNamedMapper(BindType(tx.driverName), query, arg, tx.Mapper)
+}</span>
+
+// NamedQuery within a transaction.
+// Any named placeholder parameters are replaced with fields from arg.
+func (tx *Tx) NamedQuery(query string, arg any) (*Rows, error) <span class="cov0" title="0">{
+        return NamedQuery(tx, query, arg)
+}</span>
+
+// NamedExec a named query within a transaction.
+// Any named placeholder parameters are replaced with fields from arg.
+func (tx *Tx) NamedExec(query string, arg any) (sql.Result, error) <span class="cov0" title="0">{
+        return NamedExec(tx, query, arg)
+}</span>
+
+// Select within a transaction.
+// Any placeholder parameters are replaced with supplied args.
+func (tx *Tx) Select(dest any, query string, args ...any) error <span class="cov0" title="0">{
+        return Select(tx, dest, query, args...)
+}</span>
+
+// Queryx within a transaction.
+// Any placeholder parameters are replaced with supplied args.
+func (tx *Tx) Queryx(query string, args ...any) (*Rows, error) <span class="cov0" title="0">{
+        r, err := tx.Tx.Query(query, args...)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, err
+        }</span>
+        <span class="cov0" title="0">return &amp;Rows{Rows: r, options: tx.options, Mapper: tx.Mapper}, err</span>
+}
+
+// QueryRowx within a transaction.
+// Any placeholder parameters are replaced with supplied args.
+func (tx *Tx) QueryRowx(query string, args ...any) *Row <span class="cov0" title="0">{
+        rows, err := tx.Tx.Query(query, args...)
+        return &amp;Row{rows: rows, err: err, options: tx.options, Mapper: tx.Mapper}
+}</span>
+
+// Get within a transaction.
+// Any placeholder parameters are replaced with supplied args.
+// An error is returned if the result set is empty or contains more than one row.
+func (tx *Tx) Get(dest any, query string, args ...any) error <span class="cov0" title="0">{
+        return Get(tx, dest, query, args...)
+}</span>
+
+// MustExec runs MustExec within a transaction.
+// Any placeholder parameters are replaced with supplied args.
+func (tx *Tx) MustExec(query string, args ...any) sql.Result <span class="cov8" title="1">{
+        return MustExec(tx, query, args...)
+}</span>
+
+// Preparex  a statement within a transaction.
+func (tx *Tx) Preparex(query string) (*Stmt, error) <span class="cov0" title="0">{
+        return preparexStmt(tx, query)
+}</span>
+
+// Stmtx returns a version of the prepared statement which runs within a transaction.  Provided
+// stmt can be either *sql.Stmt or *sqlx.Stmt.
+func (tx *Tx) Stmtx(stmt any) *GenericStmt[any] <span class="cov8" title="1">{
+        var s *sql.Stmt
+        switch v := stmt.(type) </span>{
+        case Stmt:<span class="cov0" title="0">
+                s = v.Stmt</span>
+        case *Stmt:<span class="cov8" title="1">
+                s = v.Stmt</span>
+        case *sql.Stmt:<span class="cov0" title="0">
+                s = v</span>
+        default:<span class="cov0" title="0">
+                panic(fmt.Sprintf("non-statement type %v passed to Stmtx", reflect.ValueOf(stmt).Type()))</span>
+        }
+        <span class="cov8" title="1">return &amp;GenericStmt[any]{Stmt: tx.Stmt(s), Mapper: tx.Mapper, options: tx.options}</span>
+}
+
+// NamedStmt returns a version of the prepared statement which runs within a transaction.
+func (tx *Tx) NamedStmt(stmt *NamedStmt) *NamedStmt <span class="cov8" title="1">{
+        return &amp;NamedStmt{
+                QueryString: stmt.QueryString,
+                Params:      stmt.Params,
+                Stmt:        tx.Stmtx(stmt.Stmt),
+        }
+}</span>
+
+// PrepareNamed returns an sqlx.NamedStmt
+func (tx *Tx) PrepareNamed(query string) (*NamedStmt, error) <span class="cov0" title="0">{
+        return PrepareNamed[any](tx, query)
+}</span>
+
+// GenericStmt is an sqlx wrapper around sql.Stmt with extra functionality
+type GenericStmt[T any] struct {
+        *sql.Stmt
+        options *dbOptions
+        Mapper  *reflectx.Mapper
+}
+
+type Stmt = GenericStmt[any]
+
+// Unsafe returns a version of Stmt which will silently succeed to scan when
+// columns in the SQL result have no fields in the destination struct.
+func (s *GenericStmt[T]) Unsafe() *GenericStmt[T] <span class="cov8" title="1">{
+        opts := *s.options
+        opts.unsafe = true
+        return &amp;GenericStmt[T]{Stmt: s.Stmt, options: &amp;opts, Mapper: s.Mapper}
+}</span>
+
+// Select using the prepared statement.
+// Any placeholder parameters are replaced with supplied args.
+func (s *GenericStmt[T]) Select(dest any, args ...any) error <span class="cov8" title="1">{
+        return Select(&amp;qStmt[T]{s}, dest, "", args...)
+}</span>
+
+// Get using the prepared statement.
+// Any placeholder parameters are replaced with supplied args.
+// An error is returned if the result set is empty or contains more than one row.
+func (s *GenericStmt[T]) Get(dest any, args ...any) error <span class="cov8" title="1">{
+        return Get(&amp;qStmt[T]{s}, dest, "", args...)
+}</span>
+
+// MustExec (panic) using this statement.  Note that the query portion of the error
+// output will be blank, as Stmt does not expose its query.
+// Any placeholder parameters are replaced with supplied args.
+func (s *GenericStmt[T]) MustExec(args ...any) sql.Result <span class="cov0" title="0">{
+        return MustExec(&amp;qStmt[T]{s}, "", args...)
+}</span>
+
+// QueryRowx using this statement.
+// Any placeholder parameters are replaced with supplied args.
+func (s *GenericStmt[T]) QueryRowx(args ...any) *Row <span class="cov8" title="1">{
+        qs := &amp;qStmt[T]{s}
+        return qs.QueryRowx("", args...)
+}</span>
+
+// Queryx using this statement.
+// Any placeholder parameters are replaced with supplied args.
+func (s *GenericStmt[T]) Queryx(args ...any) (*Rows, error) <span class="cov8" title="1">{
+        qs := &amp;qStmt[T]{s}
+        return qs.Queryx("", args...)
+}</span>
+
+// One get one row using the prepared statement.
+// Any placeholder parameters are replaced with supplied args.
+// An error is returned if the result set is empty or contains more than one row.
+func (s *GenericStmt[T]) One(args ...any) (T, error) <span class="cov0" title="0">{
+        var dest T
+        err := Get(&amp;qStmt[T]{s}, &amp;dest, "", args...)
+        return dest, err
+}</span>
+
+// All performs a query using the NamedStmt and returns all rows for use with range.
+func (s *GenericStmt[T]) All(args ...any) iter.Seq2[T, error] <span class="cov0" title="0">{
+        rows, err := s.Queryx(args...)
+        if err != nil </span><span class="cov0" title="0">{
+                panic(err)</span>
+        }
+
+        <span class="cov0" title="0">return func(yield func(T, error) bool) </span><span class="cov0" title="0">{
+                defer func(rows *Rows) </span><span class="cov0" title="0">{
+                        _ = rows.Close()
+                }</span>(rows)
+                <span class="cov0" title="0">for rows.Next() </span><span class="cov0" title="0">{
+                        var dest T
+                        err := rows.StructScan(&amp;dest)
+                        if !yield(dest, err) </span><span class="cov0" title="0">{
+                                return
+                        }</span>
+                }
+        }
+}
+
+// List performs a query using the statement and returns all rows as a slice of T.
+func (s *GenericStmt[T]) List(args ...any) ([]T, error) <span class="cov8" title="1">{
+        var dests []T
+        err := s.Select(&amp;dests, args...)
+        return dests, err
+}</span>
+
+// Prepare returns a transaction-specific prepared statement from
+// an existing statement.
+//
+// The returned statement operates within the transaction and will be closed
+// when the transaction has been committed or rolled back.
+func (s *GenericStmt[T]) Prepare(ndb Queryable) *GenericStmt[T] <span class="cov8" title="1">{
+        tx, ok := ndb.(*Tx)
+        if !ok </span><span class="cov0" title="0">{
+                // not needed
+                return s
+        }</span>
+        <span class="cov8" title="1">return &amp;GenericStmt[T]{Stmt: tx.Stmt(s.Stmt), options: s.options, Mapper: s.Mapper}</span>
+}
+
+// getOptions work around type assertions with generics
+func (n *GenericStmt[T]) getOptions() *dbOptions <span class="cov8" title="1">{
+        return n.options
+}</span>
+
+// qStmt is an unexposed wrapper which lets you use a Stmt as a Queryer &amp; Execer by
+// implementing those interfaces and ignoring the `query` argument.
+type qStmt[T any] struct{ Stmt *GenericStmt[T] }
+
+// getOptions work around type assertions with generics
+func (q *qStmt[T]) getOptions() *dbOptions <span class="cov0" title="0">{
+        return q.Stmt.options
+}</span>
+
+func (q *qStmt[T]) Query(query string, args ...any) (*sql.Rows, error) <span class="cov0" title="0">{
+        return q.Stmt.Query(args...)
+}</span>
+
+func (q *qStmt[T]) Queryx(query string, args ...any) (*Rows, error) <span class="cov8" title="1">{
+        r, err := q.Stmt.Query(args...)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, err
+        }</span>
+        <span class="cov8" title="1">return &amp;Rows{Rows: r, options: q.Stmt.options, Mapper: q.Stmt.Mapper}, err</span>
+}
+
+func (q *qStmt[T]) QueryRowx(query string, args ...any) *Row <span class="cov8" title="1">{
+        rows, err := q.Stmt.Query(args...)
+        return &amp;Row{rows: rows, err: err, options: q.Stmt.options, Mapper: q.Stmt.Mapper}
+}</span>
+
+func (q *qStmt[T]) Exec(query string, args ...any) (sql.Result, error) <span class="cov0" title="0">{
+        return q.Stmt.Exec(args...)
+}</span>
+
+// Rows is a wrapper around sql.Rows which caches costly reflect operations
+// during a looped StructScan
+type Rows struct {
+        *sql.Rows
+        options *dbOptions
+        Mapper  *reflectx.Mapper
+        // these fields cache memory use for a rows during iteration w/ structScan
+        started bool
+        fields  [][]int
+        values  []any
+}
+
+// SliceScan using this Rows.
+func (r *Rows) SliceScan() ([]any, error) <span class="cov8" title="1">{
+        return SliceScan(r)
+}</span>
+
+// MapScan using this Rows.
+func (r *Rows) MapScan(dest map[string]any) error <span class="cov8" title="1">{
+        return MapScan(r, dest)
+}</span>
+
+// StructScan is like sql.Rows.Scan, but scans a single Row into a single Struct.
+// Use this and iterate over Rows manually when the memory load of Select() might be
+// prohibitive.  *Rows.StructScan caches the reflect work of matching up column
+// positions to fields to avoid that overhead per scan, which means it is not safe
+// to run StructScan on the same Rows instance with different struct types.
+func (r *Rows) StructScan(dest any) error <span class="cov8" title="1">{
+        v := reflect.ValueOf(dest)
+
+        if v.Kind() != reflect.Ptr </span><span class="cov0" title="0">{
+                return errors.New("must pass a pointer, not a value, to StructScan destination")
+        }</span>
+
+        <span class="cov8" title="1">v = v.Elem()
+
+        if !r.started </span><span class="cov8" title="1">{
+                columns, err := r.Columns()
+                if err != nil </span><span class="cov0" title="0">{
+                        return err
+                }</span>
+                <span class="cov8" title="1">m := r.Mapper
+
+                r.fields = m.TraversalsByName(v.Type(), columns)
+                if !getOptions(r).allowMissingFields() </span><span class="cov8" title="1">{
+                        // if we are not unsafe and are missing fields, return an error
+                        if f, err := missingFields(r.fields); err != nil </span><span class="cov0" title="0">{
+                                return fmt.Errorf("missing destination name %s in %T", columns[f], dest)
+                        }</span>
+                }
+                <span class="cov8" title="1">r.values = make([]any, len(columns))
+                r.started = true</span>
+        }
+
+        <span class="cov8" title="1">err := fieldsByTraversal(v, r.fields, r.values)
+        if err != nil </span><span class="cov0" title="0">{
+                return err
+        }</span>
+        // scan into the struct field pointers and append to our results
+        <span class="cov8" title="1">err = r.Scan(r.values...)
+        if err != nil </span><span class="cov8" title="1">{
+                return err
+        }</span>
+        <span class="cov8" title="1">return r.Err()</span>
+}
+
+// NextResultSet moves to the next resultset if available and resets the field cache.
+func (r *Rows) NextResultSet() bool <span class="cov0" title="0">{
+        if !r.Rows.NextResultSet() </span><span class="cov0" title="0">{
+                return false
+        }</span>
+        // reset fields cache
+        <span class="cov0" title="0">r.started = false
+        return true</span>
+}
+
+// AllRows returns an iter.Seq2 for ranging over rows. The second result is an error object which may be non-nil due to scanning errors. Calling code should check error in the loop.
+func AllRows[T any](rows *Rows) iter.Seq2[T, error] <span class="cov8" title="1">{
+        return func(yield func(T, error) bool) </span><span class="cov8" title="1">{
+                defer func(rows *Rows) </span><span class="cov8" title="1">{
+                        _ = rows.Close()
+                }</span>(rows)
+
+                <span class="cov8" title="1">for rows.Next() </span><span class="cov8" title="1">{
+                        var dest T
+                        err := rows.StructScan(&amp;dest)
+                        if !yield(dest, err) </span><span class="cov0" title="0">{
+                                return
+                        }</span>
+                }
+        }
+}
+
+// Connect to a database and verify with a ping.
+func Connect(driverName, dataSourceName string, args ...func(*dbOptions)) (*DB, error) <span class="cov8" title="1">{
+        db, err := Open(driverName, dataSourceName, args...)
+        if err != nil </span><span class="cov8" title="1">{
+                return nil, err
+        }</span>
+        <span class="cov8" title="1">err = db.Ping()
+        if err != nil </span><span class="cov8" title="1">{
+                db.Close()
+                return nil, err
+        }</span>
+        <span class="cov8" title="1">return db, nil</span>
+}
+
+// MustConnect connects to a database and panics on error.
+func MustConnect(driverName, dataSourceName string, args ...func(*dbOptions)) *DB <span class="cov0" title="0">{
+        db, err := Connect(driverName, dataSourceName, args...)
+        if err != nil </span><span class="cov0" title="0">{
+                panic(err)</span>
+        }
+        <span class="cov0" title="0">return db</span>
+}
+
+// Preparex prepares a statement.
+func Preparex[T any](p Preparer, query string) (*GenericStmt[T], error) <span class="cov8" title="1">{
+        s, err := p.Prepare(query)
+        if err != nil </span><span class="cov8" title="1">{
+                return nil, err
+        }</span>
+        <span class="cov8" title="1">return &amp;GenericStmt[T]{Stmt: s, options: getOptions(p), Mapper: mapperFor(p)}, err</span>
+}
+
+// preparexStmt returns a Stmt, a workaround for type aliases and generics until Go 1.24
+func preparexStmt(p Preparer, query string) (*Stmt, error) <span class="cov8" title="1">{
+        s, err := p.Prepare(query)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, err
+        }</span>
+        <span class="cov8" title="1">return &amp;Stmt{Stmt: s, options: getOptions(p), Mapper: mapperFor(p)}, err</span>
+}
+
+// Select executes a query using the provided Queryer, and StructScans each row
+// into dest, which must be a slice.  If the slice elements are scannable, then
+// the result set must have only one column.  Otherwise, StructScan is used.
+// The *sql.Rows are closed automatically.
+// Any placeholder parameters are replaced with supplied args.
+func Select(q Queryer, dest any, query string, args ...any) error <span class="cov8" title="1">{
+        rows, err := q.Queryx(query, args...)
+        if err != nil </span><span class="cov0" title="0">{
+                return err
+        }</span>
+        // if something happens here, we want to make sure the rows are Closed
+        <span class="cov8" title="1">defer rows.Close()
+        return scanAll(rows, dest, false)</span>
+}
+
+// Get does a QueryRow using the provided Queryer, and scans the resulting row
+// to dest.  If dest is scannable, the result must only have one column.  Otherwise,
+// StructScan is used.  Get will return sql.ErrNoRows like row.Scan would.
+// Any placeholder parameters are replaced with supplied args.
+// An error is returned if the result set is empty or contains more than one row.
+func Get(q Queryer, dest any, query string, args ...any) error <span class="cov8" title="1">{
+        r := q.QueryRowx(query, args...)
+        return r.scanAny(dest, false)
+}</span>
+
+// One does a QueryRow using the provided Queryer, and scans the resulting row.
+// If dest is scannable, the result must only have one column.  Otherwise,
+// StructScan is used.  Get will return sql.ErrNoRows like row.Scan would.
+// Any placeholder parameters are replaced with supplied args.
+// An error is returned if the result set is empty or contains more than one row.
+func One[T any](q Queryer, query string, args ...any) (T, error) <span class="cov8" title="1">{
+        r := q.QueryRowx(query, args...)
+        var dest T
+        err := r.scanAny(&amp;dest, false)
+        return dest, err
+}</span>
+
+// List executes a query using the provided Queryer, and returns a slice of T for each row.
+func List[T any](q Queryer, query string, args ...any) ([]T, error) <span class="cov8" title="1">{
+        var dest []T
+        err := Select(q, &amp;dest, query, args...)
+        return dest, err
+}</span>
+
+// LoadFile exec's every statement in a file (as a single call to Exec).
+// LoadFile may return a nil *sql.Result if errors are encountered locating or
+// reading the file at path.  LoadFile reads the entire file into memory, so it
+// is not suitable for loading large data dumps, but can be useful for initializing
+// schemas or loading indexes.
+//
+// FIXME: this does not really work with multi-statement files for mattn/go-sqlite3
+// or the go-mysql-driver/mysql drivers;  pq seems to be an exception here.  Detecting
+// this by requiring something with DriverName() and then attempting to split the
+// queries will be difficult to get right, and its current driver-specific behavior
+// is deemed at least not complex in its incorrectness.
+func LoadFile(e Execer, path string) (*sql.Result, error) <span class="cov0" title="0">{
+        realpath, err := filepath.Abs(path)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, err
+        }</span>
+        <span class="cov0" title="0">contents, err := os.ReadFile(realpath)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, err
+        }</span>
+        <span class="cov0" title="0">res, err := e.Exec(string(contents))
+        return &amp;res, err</span>
+}
+
+// MustExec execs the query using e and panics if there was an error.
+// Any placeholder parameters are replaced with supplied args.
+func MustExec(e Execer, query string, args ...any) sql.Result <span class="cov8" title="1">{
+        res, err := e.Exec(query, args...)
+        if err != nil </span><span class="cov0" title="0">{
+                panic(err)</span>
+        }
+        <span class="cov8" title="1">return res</span>
+}
+
+// SliceScan using this Rows.
+func (r *Row) SliceScan() ([]any, error) <span class="cov0" title="0">{
+        return SliceScan(r)
+}</span>
+
+// MapScan using this Rows.
+func (r *Row) MapScan(dest map[string]any) error <span class="cov0" title="0">{
+        return MapScan(r, dest)
+}</span>
+
+func (r *Row) scanAny(dest any, structOnly bool) error <span class="cov8" title="1">{
+        if r.err != nil </span><span class="cov8" title="1">{
+                return r.err
+        }</span>
+        <span class="cov8" title="1">if r.rows == nil </span><span class="cov0" title="0">{
+                r.err = sql.ErrNoRows
+                return r.err
+        }</span>
+        <span class="cov8" title="1">defer r.rows.Close()
+
+        v := reflect.ValueOf(dest)
+        if v.Kind() != reflect.Ptr </span><span class="cov0" title="0">{
+                return errors.New("must pass a pointer, not a value, to StructScan destination")
+        }</span>
+        <span class="cov8" title="1">if v.IsNil() </span><span class="cov8" title="1">{
+                return errors.New("nil pointer passed to StructScan destination")
+        }</span>
+
+        <span class="cov8" title="1">base := reflectx.Deref(v.Type())
+        scannable := isScannable(base)
+
+        if structOnly &amp;&amp; scannable </span><span class="cov0" title="0">{
+                return structOnlyError(base)
+        }</span>
+
+        <span class="cov8" title="1">columns, err := r.Columns()
+        if err != nil </span><span class="cov0" title="0">{
+                return err
+        }</span>
+
+        <span class="cov8" title="1">if scannable &amp;&amp; len(columns) &gt; 1 </span><span class="cov0" title="0">{
+                return fmt.Errorf("scannable dest type %s with &gt;1 columns (%d) in result", base.Kind(), len(columns))
+        }</span>
+
+        <span class="cov8" title="1">if scannable </span><span class="cov8" title="1">{
+                return r.Scan(dest)
+        }</span>
+
+        <span class="cov8" title="1">m := r.Mapper
+
+        fields := m.TraversalsByName(v.Type(), columns)
+        if !getOptions(r).allowMissingFields() </span><span class="cov8" title="1">{
+                // if we are not unsafe and are missing fields, return an error
+                if f, err := missingFields(fields); err != nil </span><span class="cov8" title="1">{
+                        return fmt.Errorf("missing destination name %s in %T", columns[f], dest)
+                }</span>
+        }
+        <span class="cov8" title="1">values := make([]any, len(columns))
+
+        err = fieldsByTraversal(v, fields, values)
+        if err != nil </span><span class="cov0" title="0">{
+                return err
+        }</span>
+        // scan into the struct field pointers and append to our results
+        <span class="cov8" title="1">return r.Scan(values...)</span>
+}
+
+// StructScan a single Row into dest.
+func (r *Row) StructScan(dest any) error <span class="cov8" title="1">{
+        return r.scanAny(dest, true)
+}</span>
+
+// SliceScan a row, returning a []interface{} with values similar to MapScan.
+// This function is primarily intended for use where the number of columns
+// is not known.  Because you can pass an []interface{} directly to Scan,
+// it's recommended that you do that as it will not have to allocate new
+// slices per row.
+func SliceScan(r ColScanner) ([]any, error) <span class="cov8" title="1">{
+        // ignore r.started, since we needn't use reflect for anything.
+        columns, err := r.Columns()
+        if err != nil </span><span class="cov0" title="0">{
+                return []any{}, err
+        }</span>
+
+        <span class="cov8" title="1">values := make([]any, len(columns))
+        for i := range values </span><span class="cov8" title="1">{
+                values[i] = new(any)
+        }</span>
+
+        <span class="cov8" title="1">err = r.Scan(values...)
+
+        if err != nil </span><span class="cov0" title="0">{
+                return values, err
+        }</span>
+
+        <span class="cov8" title="1">for i := range columns </span><span class="cov8" title="1">{
+                values[i] = *(values[i].(*any))
+        }</span>
+
+        <span class="cov8" title="1">return values, r.Err()</span>
+}
+
+// MapScan scans a single Row into the dest map[string]interface{}.
+// Use this to get results for SQL that might not be under your control
+// (for instance, if you're building an interface for an SQL server that
+// executes SQL from input).  Please do not use this as a primary interface!
+// This will modify the map sent to it in place, so reuse the same map with
+// care.  Columns which occur more than once in the result will overwrite
+// each other!
+func MapScan(r ColScanner, dest map[string]any) error <span class="cov8" title="1">{
+        // ignore r.started, since we needn't use reflect for anything.
+        columns, err := r.Columns()
+        if err != nil </span><span class="cov0" title="0">{
+                return err
+        }</span>
+
+        <span class="cov8" title="1">values := make([]any, len(columns))
+        for i := range values </span><span class="cov8" title="1">{
+                values[i] = new(any)
+        }</span>
+
+        <span class="cov8" title="1">err = r.Scan(values...)
+        if err != nil </span><span class="cov0" title="0">{
+                return err
+        }</span>
+
+        <span class="cov8" title="1">for i, column := range columns </span><span class="cov8" title="1">{
+                dest[column] = *(values[i].(*any))
+        }</span>
+
+        <span class="cov8" title="1">return r.Err()</span>
+}
+
+type rowsi interface {
+        Close() error
+        Columns() ([]string, error)
+        Err() error
+        Next() bool
+        Scan(...any) error
+}
+
+// structOnlyError returns an error appropriate for type when a non-scannable
+// struct is expected but something else is given
+func structOnlyError(t reflect.Type) error <span class="cov0" title="0">{
+        isStruct := t.Kind() == reflect.Struct
+        isScanner := reflect.PointerTo(t).Implements(_scannerInterface)
+        if !isStruct </span><span class="cov0" title="0">{
+                return fmt.Errorf("expected %s but got %s", reflect.Struct, t.Kind())
+        }</span>
+        <span class="cov0" title="0">if isScanner </span><span class="cov0" title="0">{
+                return fmt.Errorf("structscan expects a struct dest but the provided struct type %s implements scanner", t.Name())
+        }</span>
+        <span class="cov0" title="0">return fmt.Errorf("expected a struct, but struct %s has no exported fields", t.Name())</span>
+}
+
+// scanAll scans all rows into a destination, which must be a slice of any
+// type.  It resets the slice length to zero before appending each element to
+// the slice.  If the destination slice type is a Struct, then StructScan will
+// be used on each row.  If the destination is some other kind of base type,
+// then each row must only have one column which can scan into that type.  This
+// allows you to do something like:
+//
+//        rows, _ := db.Query("select id from people;")
+//        var ids []int
+//        scanAll(rows, &amp;ids, false)
+//
+// and ids will be a list of the id results.  I realize that this is a desirable
+// interface to expose to users, but for now it will only be exposed via changes
+// to `Get` and `Select`.  The reason that this has been implemented like this is
+// this is the only way to not duplicate reflect work in the new API while
+// maintaining backwards compatibility.
+func scanAll(rows rowsi, dest any, structOnly bool) error <span class="cov8" title="1">{
+        var v, vp reflect.Value
+
+        value := reflect.ValueOf(dest)
+
+        // json.Unmarshal returns errors for these
+        if value.Kind() != reflect.Ptr </span><span class="cov8" title="1">{
+                return errors.New("must pass a pointer, not a value, to StructScan destination")
+        }</span>
+        <span class="cov8" title="1">if value.IsNil() </span><span class="cov8" title="1">{
+                return errors.New("nil pointer passed to StructScan destination")
+        }</span>
+        <span class="cov8" title="1">direct := reflect.Indirect(value)
+
+        slice, err := baseType(value.Type(), reflect.Slice)
+        if err != nil </span><span class="cov8" title="1">{
+                return err
+        }</span>
+        <span class="cov8" title="1">direct.SetLen(0)
+
+        isPtr := slice.Elem().Kind() == reflect.Ptr
+        base := reflectx.Deref(slice.Elem())
+        scannable := isScannable(base)
+
+        if structOnly &amp;&amp; scannable </span><span class="cov0" title="0">{
+                return structOnlyError(base)
+        }</span>
+
+        <span class="cov8" title="1">columns, err := rows.Columns()
+        if err != nil </span><span class="cov0" title="0">{
+                return err
+        }</span>
+
+        // if it's a base type make sure it only has 1 column;  if not return an error
+        <span class="cov8" title="1">if scannable &amp;&amp; len(columns) &gt; 1 </span><span class="cov0" title="0">{
+                return fmt.Errorf("non-struct dest type %s with &gt;1 columns (%d)", base.Kind(), len(columns))
+        }</span>
+
+        <span class="cov8" title="1">if !scannable </span><span class="cov8" title="1">{
+                var values []any
+                var m *reflectx.Mapper
+
+                switch rows := rows.(type) </span>{
+                case *Rows:<span class="cov8" title="1">
+                        m = rows.Mapper</span>
+                default:<span class="cov8" title="1">
+                        m = mapper()</span>
+                }
+
+                <span class="cov8" title="1">fields := m.TraversalsByName(base, columns)
+                if !getOptions(rows).allowMissingFields() </span><span class="cov8" title="1">{
+                        // if we are not unsafe and are missing fields, return an error
+                        if f, err := missingFields(fields); err != nil </span><span class="cov8" title="1">{
+                                return fmt.Errorf("missing destination name %s in %T", columns[f], dest)
+                        }</span>
+                }
+                <span class="cov8" title="1">values = make([]any, len(columns))
+
+                for rows.Next() </span><span class="cov8" title="1">{
+                        // create a new struct type (which returns PtrTo) and indirect it
+                        vp = reflect.New(base)
+                        v = reflect.Indirect(vp)
+
+                        err = fieldsByTraversal(v, fields, values)
+                        if err != nil </span><span class="cov0" title="0">{
+                                return err
+                        }</span>
+
+                        // scan into the struct field pointers and append to our results
+                        <span class="cov8" title="1">err = rows.Scan(values...)
+                        if err != nil </span><span class="cov0" title="0">{
+                                return err
+                        }</span>
+
+                        <span class="cov8" title="1">if isPtr </span><span class="cov8" title="1">{
+                                direct.Set(reflect.Append(direct, vp))
+                        }</span> else<span class="cov8" title="1"> {
+                                direct.Set(reflect.Append(direct, v))
+                        }</span>
+                }
+        } else<span class="cov8" title="1"> {
+                for rows.Next() </span><span class="cov8" title="1">{
+                        vp = reflect.New(base)
+                        err = rows.Scan(vp.Interface())
+                        if err != nil </span><span class="cov0" title="0">{
+                                return err
+                        }</span>
+                        // append
+                        <span class="cov8" title="1">if isPtr </span><span class="cov0" title="0">{
+                                direct.Set(reflect.Append(direct, vp))
+                        }</span> else<span class="cov8" title="1"> {
+                                direct.Set(reflect.Append(direct, reflect.Indirect(vp)))
+                        }</span>
+                }
+        }
+
+        <span class="cov8" title="1">return rows.Err()</span>
+}
+
+// FIXME: StructScan was the very first bit of API in sqlx, and now unfortunately
+// it doesn't really feel like it's named properly.  There is an incongruency
+// between this and the way that StructScan (which might better be ScanStruct
+// anyway) works on a rows object.
+
+// StructScan all rows from an sql.Rows or an sqlx.Rows into the dest slice.
+// StructScan will scan in the entire rows result, so if you do not want to
+// allocate structs for the entire result, use Queryx and see sqlx.Rows.StructScan.
+// If rows is sqlx.Rows, it will use its mapper, otherwise it will use the default.
+func StructScan(rows rowsi, dest any) error <span class="cov8" title="1">{
+        return scanAll(rows, dest, true)
+
+}</span>
+
+// reflect helpers
+
+func baseType(t reflect.Type, expected reflect.Kind) (reflect.Type, error) <span class="cov8" title="1">{
+        t = reflectx.Deref(t)
+        if t.Kind() != expected </span><span class="cov8" title="1">{
+                return nil, fmt.Errorf("expected %s but got %s", expected, t.Kind())
+        }</span>
+        <span class="cov8" title="1">return t, nil</span>
+}
+
+// fieldsByTraversal fills a values interface with fields from the passed value based
+// on the traversals in int.  If ptrs is true, return addresses instead of values.
+// We write this instead of using FieldsByName to save allocations and map lookups
+// when iterating over many rows.  Empty traversals will get an interface pointer.
+// Because of the necessity of requesting ptrs or values, it's considered a bit too
+// specialized for inclusion in reflectx itself.
+func fieldsByTraversal(v reflect.Value, traversals [][]int, values []any) error <span class="cov8" title="1">{
+        v = reflect.Indirect(v)
+        if v.Kind() != reflect.Struct </span><span class="cov0" title="0">{
+                return errors.New("argument not a struct")
+        }</span>
+
+        <span class="cov8" title="1">for i, traversal := range traversals </span><span class="cov8" title="1">{
+                if len(traversal) == 0 </span><span class="cov8" title="1">{
+                        values[i] = new(any)
+                }</span> else<span class="cov8" title="1"> if len(traversal) == 1 </span><span class="cov8" title="1">{
+                        values[i] = reflectx.FieldByIndexes(v, traversal).Addr().Interface()
+                }</span> else<span class="cov8" title="1"> {
+                        // reflectx.FieldByIndexes initializes pointer fields, including pointers to nested structs.
+                        // Use optDest to delay it until the first non-NULL value is scanned into a field of a nested struct.
+                        // That way we can support LEFT JOINs with optional nested structs.
+                        values[i] = optDest(func() any </span><span class="cov8" title="1">{
+                                return reflectx.FieldByIndexes(v, traversal).Addr().Interface()
+                        }</span>)
+                }
+        }
+        <span class="cov8" title="1">return nil</span>
+}
+
+func missingFields(traversals [][]int) (field int, err error) <span class="cov8" title="1">{
+        for i, t := range traversals </span><span class="cov8" title="1">{
+                if len(t) == 0 </span><span class="cov8" title="1">{
+                        return i, errors.New("missing field")
+                }</span>
+        }
+        <span class="cov8" title="1">return 0, nil</span>
+}
+
+// optDest will only forward the Scan to the nested value if
+// the database value is not nil.
+type optDest func() any
+
+// Scan implements sql.Scanner.
+func (dest optDest) Scan(src any) error <span class="cov8" title="1">{
+        if src == nil </span><span class="cov8" title="1">{
+                return nil
+        }</span>
+        <span class="cov8" title="1">return convertAssign(dest(), src)</span>
+}
+</pre>
+		
+		<pre class="file" id="file5" style="display: none">package sqlx
+
+import (
+        "context"
+        "database/sql"
+        "fmt"
+        "os"
+        "path/filepath"
+        "reflect"
+)
+
+// ConnectContext to a database and verify with a ping.
+func ConnectContext(ctx context.Context, driverName, dataSourceName string) (*DB, error) <span class="cov8" title="1">{
+        db, err := Open(driverName, dataSourceName)
+        if err != nil </span><span class="cov8" title="1">{
+                return db, err
+        }</span>
+        <span class="cov0" title="0">err = db.PingContext(ctx)
+        return db, err</span>
+}
+
+// QueryerContext is an interface used by GetContext and SelectContext
+type QueryerContext interface {
+        QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+        QueryxContext(ctx context.Context, query string, args ...any) (*Rows, error)
+        QueryRowxContext(ctx context.Context, query string, args ...any) *Row
+}
+
+// PreparerContext is an interface used by PreparexContext.
+type PreparerContext interface {
+        PrepareContext(ctx context.Context, query string) (*sql.Stmt, error)
+}
+
+// ExecerContext is an interface used by MustExecContext and LoadFileContext
+type ExecerContext interface {
+        ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+// ExtContext is a union interface which can bind, query, and exec, with Context
+// used by NamedQueryContext and NamedExecContext.
+type ExtContext interface {
+        binder
+        QueryerContext
+        ExecerContext
+}
+
+// SelectContext executes a query using the provided Queryer, and StructScans
+// each row into dest, which must be a slice.  If the slice elements are
+// scannable, then the result set must have only one column.  Otherwise,
+// StructScan is used. The *sql.Rows are closed automatically.
+// Any placeholder parameters are replaced with supplied args.
+func SelectContext(ctx context.Context, q QueryerContext, dest any, query string, args ...any) error <span class="cov8" title="1">{
+        rows, err := q.QueryxContext(ctx, query, args...)
+        if err != nil </span><span class="cov0" title="0">{
+                return err
+        }</span>
+        // if something happens here, we want to make sure the rows are Closed
+        <span class="cov8" title="1">defer rows.Close()
+        return scanAll(rows, dest, false)</span>
+}
+
+// PreparexContext prepares a statement.
+//
+// The provided context is used for the preparation of the statement, not for
+// the execution of the statement.
+func PreparexContext[T any](ctx context.Context, p PreparerContext, query string) (*GenericStmt[T], error) <span class="cov8" title="1">{
+        s, err := p.PrepareContext(ctx, query)
+        if err != nil </span><span class="cov8" title="1">{
+                return nil, err
+        }</span>
+        <span class="cov8" title="1">return &amp;GenericStmt[T]{Stmt: s, options: getOptions(p), Mapper: mapperFor(p)}, err</span>
+}
+
+// preparexContextStmt returns a Stmt until type aliases support generics. It sounds like PreparexContext[any] returning Stmt will work in 1.24
+func preparexContextStmt(ctx context.Context, p PreparerContext, query string) (*Stmt, error) <span class="cov8" title="1">{
+        s, err := p.PrepareContext(ctx, query)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, err
+        }</span>
+        <span class="cov8" title="1">return &amp;Stmt{Stmt: s, options: getOptions(p), Mapper: mapperFor(p)}, err</span>
+}
+
+// GetContext does a QueryRow using the provided Queryer, and scans the
+// resulting row to dest.  If dest is scannable, the result must only have one
+// column. Otherwise, StructScan is used.  Get will return sql.ErrNoRows like
+// row.Scan would. Any placeholder parameters are replaced with supplied args.
+// An error is returned if the result set is empty.
+func GetContext(ctx context.Context, q QueryerContext, dest any, query string, args ...any) error <span class="cov8" title="1">{
+        r := q.QueryRowxContext(ctx, query, args...)
+        return r.scanAny(dest, false)
+}</span>
+
+// OneContext does a QueryRow using the provided Queryer, and scans the
+// resulting row to dest.  If dest is scannable, the result must only have one
+// column. Otherwise, StructScan is used.  Get will return sql.ErrNoRows like
+// row.Scan would. Any placeholder parameters are replaced with supplied args.
+// An error is returned if the result set is empty.
+func OneContext[T any](ctx context.Context, q QueryerContext, query string, args ...any) (T, error) <span class="cov8" title="1">{
+        var dest T
+        r := q.QueryRowxContext(ctx, query, args...)
+        err := r.scanAny(&amp;dest, false)
+        return dest, err
+}</span>
+
+// ListContext executes a query using the provided Queryer, and returns a slice of T for each row.
+func ListContext[T any](ctx context.Context, q QueryerContext, query string, args ...any) ([]T, error) <span class="cov8" title="1">{
+        var dest []T
+        err := SelectContext(ctx, q, &amp;dest, query, args...)
+        return dest, err
+}</span>
+
+// LoadFileContext exec's every statement in a file (as a single call to Exec).
+// LoadFileContext may return a nil *sql.Result if errors are encountered
+// locating or reading the file at path.  LoadFile reads the entire file into
+// memory, so it is not suitable for loading large data dumps, but can be useful
+// for initializing schemas or loading indexes.
+//
+// FIXME: this does not really work with multi-statement files for mattn/go-sqlite3
+// or the go-mysql-driver/mysql drivers;  pq seems to be an exception here.  Detecting
+// this by requiring something with DriverName() and then attempting to split the
+// queries will be difficult to get right, and its current driver-specific behavior
+// is deemed at least not complex in its incorrectness.
+func LoadFileContext(ctx context.Context, e ExecerContext, path string) (*sql.Result, error) <span class="cov0" title="0">{
+        realpath, err := filepath.Abs(path)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, err
+        }</span>
+        <span class="cov0" title="0">contents, err := os.ReadFile(realpath)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, err
+        }</span>
+        <span class="cov0" title="0">res, err := e.ExecContext(ctx, string(contents))
+        return &amp;res, err</span>
+}
+
+// MustExecContext execs the query using e and panics if there was an error.
+// Any placeholder parameters are replaced with supplied args.
+func MustExecContext(ctx context.Context, e ExecerContext, query string, args ...any) sql.Result <span class="cov8" title="1">{
+        res, err := e.ExecContext(ctx, query, args...)
+        if err != nil </span><span class="cov0" title="0">{
+                panic(err)</span>
+        }
+        <span class="cov8" title="1">return res</span>
+}
+
+// PrepareNamedContext returns an sqlx.NamedStmt
+func (db *DB) PrepareNamedContext(ctx context.Context, query string) (*NamedStmt, error) <span class="cov8" title="1">{
+        return PrepareNamedContext[any](ctx, db, query)
+}</span>
+
+// NamedQueryContext using this DB.
+// Any named placeholder parameters are replaced with fields from arg.
+func (db *DB) NamedQueryContext(ctx context.Context, query string, arg any) (*Rows, error) <span class="cov8" title="1">{
+        return NamedQueryContext(ctx, db, query, arg)
+}</span>
+
+// NamedExecContext using this DB.
+// Any named placeholder parameters are replaced with fields from arg.
+func (db *DB) NamedExecContext(ctx context.Context, query string, arg any) (sql.Result, error) <span class="cov8" title="1">{
+        return NamedExecContext(ctx, db, query, arg)
+}</span>
+
+// SelectContext using this DB.
+// Any placeholder parameters are replaced with supplied args.
+func (db *DB) SelectContext(ctx context.Context, dest any, query string, args ...any) error <span class="cov8" title="1">{
+        return SelectContext(ctx, db, dest, query, args...)
+}</span>
+
+// GetContext using this DB.
+// Any placeholder parameters are replaced with supplied args.
+// An error is returned if the result set is empty.
+func (db *DB) GetContext(ctx context.Context, dest any, query string, args ...any) error <span class="cov8" title="1">{
+        return GetContext(ctx, db, dest, query, args...)
+}</span>
+
+// PreparexContext returns an sqlx.Stmt instead of a sql.Stmt.
+//
+// The provided context is used for the preparation of the statement, not for
+// the execution of the statement.
+func (db *DB) PreparexContext(ctx context.Context, query string) (*Stmt, error) <span class="cov8" title="1">{
+        return preparexContextStmt(ctx, db, query)
+}</span>
+
+// QueryxContext queries the database and returns an *sqlx.Rows.
+// Any placeholder parameters are replaced with supplied args.
+func (db *DB) QueryxContext(ctx context.Context, query string, args ...any) (*Rows, error) <span class="cov8" title="1">{
+        r, err := db.DB.QueryContext(ctx, query, args...)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, err
+        }</span>
+        <span class="cov8" title="1">return &amp;Rows{Rows: r, options: db.options, Mapper: db.Mapper}, err</span>
+}
+
+// QueryRowxContext queries the database and returns an *sqlx.Row.
+// Any placeholder parameters are replaced with supplied args.
+func (db *DB) QueryRowxContext(ctx context.Context, query string, args ...any) *Row <span class="cov8" title="1">{
+        rows, err := db.DB.QueryContext(ctx, query, args...)
+        return &amp;Row{rows: rows, err: err, options: db.options, Mapper: db.Mapper}
+}</span>
+
+// MustBeginTx starts a transaction, and panics on error.  Returns an *sqlx.Tx instead
+// of an *sql.Tx.
+//
+// The provided context is used until the transaction is committed or rolled
+// back. If the context is canceled, the sql package will roll back the
+// transaction. Tx.Commit will return an error if the context provided to
+// MustBeginContext is canceled.
+func (db *DB) MustBeginTx(ctx context.Context, opts *sql.TxOptions) *Tx <span class="cov8" title="1">{
+        tx, err := db.BeginTxx(ctx, opts)
+        if err != nil </span><span class="cov0" title="0">{
+                panic(err)</span>
+        }
+        <span class="cov8" title="1">return tx</span>
+}
+
+// MustExecContext (panic) runs MustExec using this database.
+// Any placeholder parameters are replaced with supplied args.
+func (db *DB) MustExecContext(ctx context.Context, query string, args ...any) sql.Result <span class="cov8" title="1">{
+        return MustExecContext(ctx, db, query, args...)
+}</span>
+
+// BeginTxx begins a transaction and returns an *sqlx.Tx instead of an
+// *sql.Tx.
+//
+// The provided context is used until the transaction is committed or rolled
+// back. If the context is canceled, the sql package will roll back the
+// transaction. Tx.Commit will return an error if the context provided to
+// BeginxContext is canceled.
+func (db *DB) BeginTxx(ctx context.Context, opts *sql.TxOptions) (*Tx, error) <span class="cov8" title="1">{
+        tx, err := db.DB.BeginTx(ctx, opts)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, err
+        }</span>
+        <span class="cov8" title="1">return &amp;Tx{Tx: tx, driverName: db.driverName, options: db.options, Mapper: db.Mapper}, err</span>
+}
+
+// Connx returns an *sqlx.Conn instead of an *sql.Conn.
+func (db *DB) Connx(ctx context.Context) (*Conn, error) <span class="cov8" title="1">{
+        conn, err := db.DB.Conn(ctx)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, err
+        }</span>
+
+        <span class="cov8" title="1">return &amp;Conn{Conn: conn, driverName: db.driverName, options: db.options, Mapper: db.Mapper}, nil</span>
+}
+
+// BeginTxx begins a transaction and returns an *sqlx.Tx instead of an
+// *sql.Tx.
+//
+// The provided context is used until the transaction is committed or rolled
+// back. If the context is canceled, the sql package will roll back the
+// transaction. Tx.Commit will return an error if the context provided to
+// BeginxContext is canceled.
+func (c *Conn) BeginTxx(ctx context.Context, opts *sql.TxOptions) (*Tx, error) <span class="cov8" title="1">{
+        tx, err := c.Conn.BeginTx(ctx, opts)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, err
+        }</span>
+        <span class="cov8" title="1">return &amp;Tx{Tx: tx, driverName: c.driverName, options: c.options, Mapper: c.Mapper}, err</span>
+}
+
+// SelectContext using this Conn.
+// Any placeholder parameters are replaced with supplied args.
+func (c *Conn) SelectContext(ctx context.Context, dest any, query string, args ...any) error <span class="cov8" title="1">{
+        return SelectContext(ctx, c, dest, query, args...)
+}</span>
+
+// GetContext using this Conn.
+// Any placeholder parameters are replaced with supplied args.
+// An error is returned if the result set is empty.
+func (c *Conn) GetContext(ctx context.Context, dest any, query string, args ...any) error <span class="cov8" title="1">{
+        return GetContext(ctx, c, dest, query, args...)
+}</span>
+
+// PreparexContext returns an sqlx.Stmt instead of a sql.Stmt.
+//
+// The provided context is used for the preparation of the statement, not for
+// the execution of the statement.
+func (c *Conn) PreparexContext(ctx context.Context, query string) (*Stmt, error) <span class="cov8" title="1">{
+        return preparexContextStmt(ctx, c, query)
+}</span>
+
+// QueryxContext queries the database and returns an *sqlx.Rows.
+// Any placeholder parameters are replaced with supplied args.
+func (c *Conn) QueryxContext(ctx context.Context, query string, args ...any) (*Rows, error) <span class="cov8" title="1">{
+        r, err := c.Conn.QueryContext(ctx, query, args...)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, err
+        }</span>
+        <span class="cov8" title="1">return &amp;Rows{Rows: r, options: c.options, Mapper: c.Mapper}, err</span>
+}
+
+// QueryRowxContext queries the database and returns an *sqlx.Row.
+// Any placeholder parameters are replaced with supplied args.
+func (c *Conn) QueryRowxContext(ctx context.Context, query string, args ...any) *Row <span class="cov8" title="1">{
+        rows, err := c.Conn.QueryContext(ctx, query, args...)
+        return &amp;Row{rows: rows, err: err, options: c.options, Mapper: c.Mapper}
+}</span>
+
+// Rebind a query within a Conn's bindvar type.
+func (c *Conn) Rebind(query string) string <span class="cov8" title="1">{
+        return Rebind(BindType(c.driverName), query)
+}</span>
+
+// StmtxContext returns a version of the prepared statement which runs within a
+// transaction. Provided stmt can be either *sql.Stmt or *sqlx.Stmt.
+func (tx *Tx) StmtxContext(ctx context.Context, stmt any) *GenericStmt[any] <span class="cov8" title="1">{
+        var s *sql.Stmt
+        switch v := stmt.(type) </span>{
+        case Stmt:<span class="cov0" title="0">
+                s = v.Stmt</span>
+        case *Stmt:<span class="cov8" title="1">
+                s = v.Stmt</span>
+        case *sql.Stmt:<span class="cov0" title="0">
+                s = v</span>
+        default:<span class="cov0" title="0">
+                panic(fmt.Sprintf("non-statement type %v passed to Stmtx", reflect.ValueOf(stmt).Type()))</span>
+        }
+        <span class="cov8" title="1">return &amp;GenericStmt[any]{Stmt: tx.StmtContext(ctx, s), Mapper: tx.Mapper, options: tx.options}</span>
+}
+
+// NamedStmtContext returns a version of the prepared statement which runs
+// within a transaction.
+func (tx *Tx) NamedStmtContext(ctx context.Context, stmt *NamedStmt) *NamedStmt <span class="cov8" title="1">{
+        return &amp;NamedStmt{
+                QueryString: stmt.QueryString,
+                Params:      stmt.Params,
+                Stmt:        tx.StmtxContext(ctx, stmt.Stmt),
+        }
+}</span>
+
+// PreparexContext returns an sqlx.Stmt instead of a sql.Stmt.
+//
+// The provided context is used for the preparation of the statement, not for
+// the execution of the statement.
+func (tx *Tx) PreparexContext(ctx context.Context, query string) (*Stmt, error) <span class="cov0" title="0">{
+        return preparexContextStmt(ctx, tx, query)
+}</span>
+
+// PrepareNamedContext returns an sqlx.NamedStmt
+func (tx *Tx) PrepareNamedContext(ctx context.Context, query string) (*NamedStmt, error) <span class="cov0" title="0">{
+        return PrepareNamedContext[any](ctx, tx, query)
+}</span>
+
+// MustExecContext runs MustExecContext within a transaction.
+// Any placeholder parameters are replaced with supplied args.
+func (tx *Tx) MustExecContext(ctx context.Context, query string, args ...any) sql.Result <span class="cov8" title="1">{
+        return MustExecContext(ctx, tx, query, args...)
+}</span>
+
+// QueryxContext within a transaction and context.
+// Any placeholder parameters are replaced with supplied args.
+func (tx *Tx) QueryxContext(ctx context.Context, query string, args ...any) (*Rows, error) <span class="cov0" title="0">{
+        r, err := tx.Tx.QueryContext(ctx, query, args...)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, err
+        }</span>
+        <span class="cov0" title="0">return &amp;Rows{Rows: r, options: tx.options, Mapper: tx.Mapper}, err</span>
+}
+
+// SelectContext within a transaction and context.
+// Any placeholder parameters are replaced with supplied args.
+func (tx *Tx) SelectContext(ctx context.Context, dest any, query string, args ...any) error <span class="cov0" title="0">{
+        return SelectContext(ctx, tx, dest, query, args...)
+}</span>
+
+// GetContext within a transaction and context.
+// Any placeholder parameters are replaced with supplied args.
+// An error is returned if the result set is empty.
+func (tx *Tx) GetContext(ctx context.Context, dest any, query string, args ...any) error <span class="cov0" title="0">{
+        return GetContext(ctx, tx, dest, query, args...)
+}</span>
+
+// QueryRowxContext within a transaction and context.
+// Any placeholder parameters are replaced with supplied args.
+func (tx *Tx) QueryRowxContext(ctx context.Context, query string, args ...any) *Row <span class="cov0" title="0">{
+        rows, err := tx.Tx.QueryContext(ctx, query, args...)
+        return &amp;Row{rows: rows, err: err, options: tx.options, Mapper: tx.Mapper}
+}</span>
+
+// NamedExecContext using this Tx.
+// Any named placeholder parameters are replaced with fields from arg.
+func (tx *Tx) NamedExecContext(ctx context.Context, query string, arg any) (sql.Result, error) <span class="cov0" title="0">{
+        return NamedExecContext(ctx, tx, query, arg)
+}</span>
+
+// SelectContext using the prepared statement.
+// Any placeholder parameters are replaced with supplied args.
+func (s *GenericStmt[T]) SelectContext(ctx context.Context, dest any, args ...any) error <span class="cov8" title="1">{
+        return SelectContext(ctx, &amp;qStmt[T]{s}, dest, "", args...)
+}</span>
+
+// GetContext using the prepared statement.
+// Any placeholder parameters are replaced with supplied args.
+// An error is returned if the result set is empty.
+func (s *GenericStmt[T]) GetContext(ctx context.Context, dest any, args ...any) error <span class="cov8" title="1">{
+        return GetContext(ctx, &amp;qStmt[T]{s}, dest, "", args...)
+}</span>
+
+// MustExecContext (panic) using this statement.  Note that the query portion of
+// the error output will be blank, as Stmt does not expose its query.
+// Any placeholder parameters are replaced with supplied args.
+func (s *GenericStmt[T]) MustExecContext(ctx context.Context, args ...any) sql.Result <span class="cov0" title="0">{
+        return MustExecContext(ctx, &amp;qStmt[T]{s}, "", args...)
+}</span>
+
+// QueryRowxContext using this statement.
+// Any placeholder parameters are replaced with supplied args.
+func (s *GenericStmt[T]) QueryRowxContext(ctx context.Context, args ...any) *Row <span class="cov0" title="0">{
+        qs := &amp;qStmt[T]{s}
+        return qs.QueryRowxContext(ctx, "", args...)
+}</span>
+
+// QueryxContext using this statement.
+// Any placeholder parameters are replaced with supplied args.
+func (s *GenericStmt[T]) QueryxContext(ctx context.Context, args ...any) (*Rows, error) <span class="cov8" title="1">{
+        qs := &amp;qStmt[T]{s}
+        return qs.QueryxContext(ctx, "", args...)
+}</span>
+
+func (q *qStmt[T]) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) <span class="cov0" title="0">{
+        return q.Stmt.QueryContext(ctx, args...)
+}</span>
+
+func (q *qStmt[T]) QueryxContext(ctx context.Context, query string, args ...any) (*Rows, error) <span class="cov8" title="1">{
+        r, err := q.Stmt.QueryContext(ctx, args...)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, err
+        }</span>
+        <span class="cov8" title="1">return &amp;Rows{Rows: r, options: q.Stmt.options, Mapper: q.Stmt.Mapper}, err</span>
+}
+
+func (q *qStmt[T]) QueryRowxContext(ctx context.Context, query string, args ...any) *Row <span class="cov8" title="1">{
+        rows, err := q.Stmt.QueryContext(ctx, args...)
+        return &amp;Row{rows: rows, err: err, options: q.Stmt.options, Mapper: q.Stmt.Mapper}
+}</span>
+
+func (q *qStmt[T]) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) <span class="cov0" title="0">{
+        return q.Stmt.ExecContext(ctx, args...)
+}</span>
+</pre>
+		
+		<pre class="file" id="file6" style="display: none">package sqlx
+
+import "context"
+
+type (
+        depthKey           string
+        transactionPointer string
+)
+
+const (
+        dbKeyDepth = depthKey("tradeDBTXDepth")
+        txKey      = transactionPointer("transactionPointer")
+)
+
+func getTxDepth(ctx context.Context) uint8 <span class="cov8" title="1">{
+        v := ctx.Value(dbKeyDepth)
+        if v == nil </span><span class="cov8" title="1">{
+                return 0
+        }</span>
+        <span class="cov8" title="1">return v.(uint8)</span>
+}
+
+func getTransactionDB(ctx context.Context) *Tx <span class="cov8" title="1">{
+        v := ctx.Value(txKey)
+        if v == nil </span><span class="cov8" title="1">{
+                return nil
+        }</span>
+        <span class="cov8" title="1">return v.(*Tx)</span>
+}
+
+func TransactContext(ctx context.Context, db Queryable, txFunc func(context.Context, Queryable) error) error <span class="cov8" title="1">{
+        depth := getTxDepth(ctx)
+        tx := getTransactionDB(ctx)
+        var err error
+        if tx != nil </span><span class="cov8" title="1">{
+                // already in a transaction, push down the stack
+                ctx = context.WithValue(ctx, dbKeyDepth, depth+1)
+        }</span> else<span class="cov8" title="1"> if base, ok := db.(*DB); ok </span><span class="cov8" title="1">{
+                tx, err = base.Beginx()
+                if err != nil </span><span class="cov0" title="0">{
+                        return err
+                }</span>
+                <span class="cov8" title="1">ctx = context.WithValue(ctx, txKey, tx)
+                ctx = context.WithValue(ctx, dbKeyDepth, depth+1)</span>
+        }
+
+        <span class="cov8" title="1">defer func() </span><span class="cov8" title="1">{
+                if depth != 0 </span><span class="cov8" title="1">{
+                        return
+                }</span>
+
+                <span class="cov8" title="1">if p := recover(); p != nil </span><span class="cov8" title="1">{
+                        err2 := tx.Rollback()
+                        if err2 != nil </span><span class="cov0" title="0">{
+                                err = err2
+                        }</span>
+                        <span class="cov8" title="1">panic(p)</span>
+                }
+
+                <span class="cov8" title="1">if ctx.Err() != nil </span><span class="cov8" title="1">{
+                        // context was cancelled?
+                        err = tx.Rollback()
+                        return
+                }</span>
+
+                <span class="cov8" title="1">if err != nil </span><span class="cov8" title="1">{
+                        if inErr := tx.Rollback(); inErr != nil </span><span class="cov0" title="0">{
+                                err = inErr
+                        }</span>
+                } else<span class="cov8" title="1"> {
+                        err = tx.Commit()
+                }</span>
+        }()
+        <span class="cov8" title="1">err = txFunc(ctx, tx)
+        return err</span>
+}
+
+func Transact(db Queryable, txFunc func(context.Context, Queryable) error) error <span class="cov0" title="0">{
+        return TransactContext(context.Background(), db, txFunc)
+}</span>
+</pre>
+		
+		<pre class="file" id="file7" style="display: none">package types
+
+import (
+        "bytes"
+        "compress/gzip"
+        "database/sql/driver"
+        "encoding/json"
+        "errors"
+        "io"
+)
+
+// GzippedText is a []byte which transparently gzips data being submitted to
+// a database and ungzips data being Scanned from a database.
+type GzippedText []byte
+
+// Value implements the driver.Valuer interface, gzipping the raw value of
+// this GzippedText.
+func (g GzippedText) Value() (driver.Value, error) <span class="cov8" title="1">{
+        b := make([]byte, 0, len(g))
+        buf := bytes.NewBuffer(b)
+        w := gzip.NewWriter(buf)
+        w.Write(g)
+        w.Close()
+        return buf.Bytes(), nil
+
+}</span>
+
+// Scan implements the sql.Scanner interface, ungzipping the value coming off
+// the wire and storing the raw result in the GzippedText.
+func (g *GzippedText) Scan(src any) error <span class="cov8" title="1">{
+        var source []byte
+        switch src := src.(type) </span>{
+        case string:<span class="cov0" title="0">
+                source = []byte(src)</span>
+        case []byte:<span class="cov8" title="1">
+                source = src</span>
+        default:<span class="cov0" title="0">
+                //lint:ignore ST1005 changing this could break consumers of this package
+                return errors.New("Incompatible type for GzippedText")</span>
+        }
+        <span class="cov8" title="1">reader, err := gzip.NewReader(bytes.NewReader(source))
+        if err != nil </span><span class="cov0" title="0">{
+                return err
+        }</span>
+        <span class="cov8" title="1">defer reader.Close()
+        b, err := io.ReadAll(reader)
+        if err != nil </span><span class="cov0" title="0">{
+                return err
+        }</span>
+        <span class="cov8" title="1">*g = GzippedText(b)
+        return nil</span>
+}
+
+// JSONText is a json.RawMessage, which is a []byte underneath.
+// Value() validates the json format in the source, and returns an error if
+// the json is not valid.  Scan does no validation.  JSONText additionally
+// implements `Unmarshal`, which unmarshals the json within to an interface{}
+type JSONText json.RawMessage
+
+var emptyJSON = JSONText("{}")
+
+// MarshalJSON returns the *j as the JSON encoding of j.
+func (j JSONText) MarshalJSON() ([]byte, error) <span class="cov0" title="0">{
+        if len(j) == 0 </span><span class="cov0" title="0">{
+                return emptyJSON, nil
+        }</span>
+        <span class="cov0" title="0">return j, nil</span>
+}
+
+// UnmarshalJSON sets *j to a copy of data
+func (j *JSONText) UnmarshalJSON(data []byte) error <span class="cov0" title="0">{
+        if j == nil </span><span class="cov0" title="0">{
+                return errors.New("JSONText: UnmarshalJSON on nil pointer")
+        }</span>
+        <span class="cov0" title="0">*j = append((*j)[0:0], data...)
+        return nil</span>
+}
+
+// Value returns j as a value.  This does a validating unmarshal into another
+// RawMessage.  If j is invalid json, it returns an error.
+func (j JSONText) Value() (driver.Value, error) <span class="cov8" title="1">{
+        var m json.RawMessage
+        var err = j.Unmarshal(&amp;m)
+        if err != nil </span><span class="cov8" title="1">{
+                return []byte{}, err
+        }</span>
+        <span class="cov8" title="1">return []byte(j), nil</span>
+}
+
+// Scan stores the src in *j.  No validation is done.
+func (j *JSONText) Scan(src any) error <span class="cov8" title="1">{
+        var source []byte
+        switch t := src.(type) </span>{
+        case string:<span class="cov8" title="1">
+                source = []byte(t)</span>
+        case []byte:<span class="cov8" title="1">
+                if len(t) == 0 </span><span class="cov0" title="0">{
+                        source = emptyJSON
+                }</span> else<span class="cov8" title="1"> {
+                        source = t
+                }</span>
+        case nil:<span class="cov0" title="0">
+                *j = emptyJSON</span>
+        default:<span class="cov0" title="0">
+                //lint:ignore ST1005 changing this could break consumers of this package
+                return errors.New("Incompatible type for JSONText")</span>
+        }
+        <span class="cov8" title="1">*j = append((*j)[0:0], source...)
+        return nil</span>
+}
+
+// Unmarshal unmarshal's the json in j to v, as in json.Unmarshal.
+func (j *JSONText) Unmarshal(v any) error <span class="cov8" title="1">{
+        if len(*j) == 0 </span><span class="cov8" title="1">{
+                *j = emptyJSON
+        }</span>
+        <span class="cov8" title="1">return json.Unmarshal([]byte(*j), v)</span>
+}
+
+// String supports pretty printing for JSONText types.
+func (j JSONText) String() string <span class="cov0" title="0">{
+        return string(j)
+}</span>
+
+// NullJSONText represents a JSONText that may be null.
+// NullJSONText implements the scanner interface so
+// it can be used as a scan destination, similar to NullString.
+type NullJSONText struct {
+        JSONText
+        Valid bool // Valid is true if JSONText is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (n *NullJSONText) Scan(value any) error <span class="cov8" title="1">{
+        if value == nil </span><span class="cov8" title="1">{
+                n.JSONText, n.Valid = emptyJSON, false
+                return nil
+        }</span>
+        <span class="cov8" title="1">n.Valid = true
+        return n.JSONText.Scan(value)</span>
+}
+
+// Value implements the driver Valuer interface.
+func (n NullJSONText) Value() (driver.Value, error) <span class="cov8" title="1">{
+        if !n.Valid </span><span class="cov0" title="0">{
+                return nil, nil
+        }</span>
+        <span class="cov8" title="1">return n.JSONText.Value()</span>
+}
+
+// BitBool is an implementation of a bool for the MySQL type BIT(1).
+// This type allows you to avoid wasting an entire byte for MySQL's boolean type TINYINT.
+type BitBool bool
+
+// Value implements the driver.Valuer interface,
+// and turns the BitBool into a bitfield (BIT(1)) for MySQL storage.
+func (b BitBool) Value() (driver.Value, error) <span class="cov8" title="1">{
+        if b </span><span class="cov8" title="1">{
+                return []byte{1}, nil
+        }</span>
+        <span class="cov8" title="1">return []byte{0}, nil</span>
+}
+
+// Scan implements the sql.Scanner interface,
+// and turns the bitfield incoming from MySQL into a BitBool
+func (b *BitBool) Scan(src any) error <span class="cov8" title="1">{
+        v, ok := src.([]byte)
+        if !ok </span><span class="cov0" title="0">{
+                return errors.New("bad []byte type assertion")
+        }</span>
+        <span class="cov8" title="1">*b = v[0] == 1
+        return nil</span>
+}
+</pre>
+		
+		</div>
+	</body>
+	<script>
+	(function() {
+		var files = document.getElementById('files');
+		var visible;
+		files.addEventListener('change', onChange, false);
+		function select(part) {
+			if (visible)
+				visible.style.display = 'none';
+			visible = document.getElementById(part);
+			if (!visible)
+				return;
+			files.value = part;
+			visible.style.display = 'block';
+			location.hash = part;
+		}
+		function onChange() {
+			select(files.value);
+			window.scrollTo(0, 0);
+		}
+		if (location.hash != "") {
+			select(location.hash.substr(1));
+		}
+		if (!visible) {
+			select("file0");
+		}
+	})();
+	</script>
+</html>
